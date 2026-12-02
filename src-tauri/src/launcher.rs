@@ -205,7 +205,7 @@ pub fn launch_and_monitor(
             // Wait up to 45s for third-party storefront launchers to spawn the game process
             for _ in 0..45 {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
                 if let Some(pid) = find_matching_pid(&sys) {
                     tracked_pid = Some(pid);
                     break;
@@ -216,7 +216,7 @@ pub fn launch_and_monitor(
         if let Some(mut pid) = tracked_pid {
             loop {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
                 if sys.process(pid).is_none() {
                     if let Some(handoff_pid) = find_matching_pid(&sys) {
                         pid = handoff_pid;

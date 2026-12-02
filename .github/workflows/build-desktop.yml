@@ -34,7 +34,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -48,10 +48,10 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Install Tauri CLI
-        run: npm install --no-save @tauri-apps/cli@^2
+        run: npm install --no-save --legacy-peer-deps @tauri-apps/cli@^2
 
       - name: Generate native app icons
         run: npx tauri icon src-tauri/app-icon.png
