@@ -35,7 +35,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'npm'
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -44,14 +43,18 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: swatinem/rust-cache@v2
+        continue-on-error: true
         with:
           workspaces: './src-tauri -> target'
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm install
 
       - name: Install Tauri CLI
         run: npm install --no-save @tauri-apps/cli@^2
+
+      - name: Generate native app icons
+        run: npx tauri icon src-tauri/app-icon.png
 
       - name: Build pcXMB native bundle
         uses: tauri-apps/tauri-action@v0
