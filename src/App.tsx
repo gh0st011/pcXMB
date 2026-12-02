@@ -38,6 +38,7 @@ import {
   Volume2,
   VolumeX,
   Wifi,
+  Wrench,
 } from 'lucide-react';
 import { AddMediaAppModal } from './components/AddMediaAppModal';
 import { AudioDisplayModal } from './components/AudioDisplayModal';
@@ -71,24 +72,25 @@ import { TopStatusBar } from './components/TopStatusBar';
 import { XmbModals } from './components/XmbModals';
 import { XmbWaveCanvas } from './components/XmbWaveCanvas';
 import {
-  BROWSER_OPTIONS,
   DEFAULT_CATEGORY_ORDER,
-  DEFAULT_SETTINGS,
-  DISCORD_DESKTOP_APP,
   DISCORD_VOICE_CHANNELS,
   DISPLAY_OUTPUT_PROFILES,
-  EMULATOR_GROUPS,
   INITIAL_AUDIO_OUTPUTS,
   INITIAL_BLUETOOTH_DEVICES,
   INITIAL_GAMES,
   INITIAL_WIFI_NETWORKS,
   LOCAL_MUSIC_TRACKS,
   LOCAL_VIDEOS,
-  MUSIC_APPS,
-  STORE_PLATFORM_APPS,
-  SYSTEM_APP_CATALOG,
-  VIDEO_APPS,
 } from './data/mockLibrary';
+import {
+  getBrowserOptionsForOs,
+  getDefaultSettingsForOs,
+  getEmulatorGroupsForOs,
+  getMusicAppsForOs,
+  getStoreAppsForOs,
+  getSystemAppCatalogForOs,
+  getVideoAppsForOs,
+} from './data/osCatalog';
 import { BUILTIN_THEMES } from './data/themes';
 import { useGamepadInput } from './hooks/useGamepadInput';
 import { useSystemPerformance } from './hooks/useSystemPerformance';
@@ -96,7 +98,7 @@ import { xmbAudio } from './lib/audio';
 import { readOfflineCacheStats, syncLibraryToOfflineCache } from './lib/localCache';
 import { getOsLabels } from './lib/platform';
 import { isStorefrontEnabledByPlugins, mergeWithBuiltinPlugins } from './lib/plugins';
-import { desktopBridge } from './lib/tauriBridge';
+import { desktopBridge, isTauriRuntime } from './lib/tauriBridge';
 import {
   ActiveOverlay,
   AppSettings,
@@ -125,15 +127,15 @@ import {
 } from './types/xmb';
 
 const STORAGE_KEYS = {
-  games: 'pcxmb_games_v3',
+  games: 'pcxmb_games_v4',
   legacyGamesV2: 'pcxmb_games_v2',
-  settings: 'pcxmb_settings_v4',
+  settings: 'pcxmb_settings_v5',
   customThemes: 'pcxmb_custom_themes_v1',
   discord: 'pcxmb_discord_v1',
   customIcons: 'pcxmb_custom_icons_v1',
-  videoApps: 'pcxmb_video_apps_v1',
-  musicApps: 'pcxmb_music_apps_v1',
-  storeApps: 'pcxmb_store_apps_v1',
+  videoApps: 'pcxmb_video_apps_v2',
+  musicApps: 'pcxmb_music_apps_v2',
+  storeApps: 'pcxmb_store_apps_v2',
   plugins: 'pcxmb_plugins_v1',
 };
 
@@ -166,7 +168,8 @@ type SettingsGroupId =
   | 'themes'
   | 'audioDisplay'
   | 'controller'
-  | 'libraryScraping';
+  | 'libraryScraping'
+  | 'developer';
 
 interface XmbRow {
   id: string;
@@ -203,27 +206,34 @@ function normalizeCategoryOrder(raw?: XmbCategoryId[]): XmbCategoryId[] {
 }
 
 export default function App() {
-  // Persistent domain state (merges new storefront & backlog titles smoothly on upgrade)
-  const [games, setGames] = useState<GameEntry[]>(() => {
-    const v3 = loadStored<GameEntry[] | null>(STORAGE_KEYS.games, null);
-    if (v3 && Array.isArray(v3) && v3.length > 0) return v3;
-    const legacy = loadStored<GameEntry[] | null>(STORAGE_KEYS.legacyGamesV2, null);
-    if (legacy && Array.isArray(legacy) && legacy.length > 0) {
-      const map = new Map(legacy.map((g) => [g.id, g]));
-      for (const def of INITIAL_GAMES) {
-        if (!map.has(def.id)) map.set(def.id, def);
-      }
-      return Array.from(map.values());
-    }
-    return INITIAL_GAMES;
-  });
+  const isNativeDesktop = useMemo(() => isTauriRuntime(), []);
+  const osDefaults = useMemo(
+    () => getDefaultSettingsForOs(isNativeDesktop),
+    [isNativeDesktop]
+  );
+  const osEmulatorGroups = useMemo(() => getEmulatorGroupsForOs(), []);
+  const osSystemAppCatalog = useMemo(() => getSystemAppCatalogForOs(), []);
+
   const [settings, setSettings] = useState<AppSettings>(() => {
     const stored = loadStored<Partial<AppSettings>>(STORAGE_KEYS.settings, {});
     return {
-      ...DEFAULT_SETTINGS,
+      ...osDefaults,
       ...stored,
+      demoMode: typeof stored.demoMode === 'boolean' ? stored.demoMode : osDefaults.demoMode,
       categoryOrder: normalizeCategoryOrder(stored.categoryOrder),
     };
+  });
+
+  // Persistent domain state — native executables start clean unless Developer Options > Demo Mode is enabled
+  const [games, setGames] = useState<GameEntry[]>(() => {
+    const storedGames = loadStored<GameEntry[] | null>(STORAGE_KEYS.games, null);
+    if (storedGames && Array.isArray(storedGames)) return storedGames;
+    const storedSettings = loadStored<Partial<AppSettings>>(STORAGE_KEYS.settings, {});
+    const initialDemoMode =
+      typeof storedSettings.demoMode === 'boolean'
+        ? storedSettings.demoMode
+        : !isTauriRuntime();
+    return initialDemoMode ? INITIAL_GAMES : [];
   });
   const [customThemes, setCustomThemes] = useState<ThemeConfig[]>(() =>
     loadStored(STORAGE_KEYS.customThemes, [])
@@ -232,35 +242,46 @@ export default function App() {
     loadStored<Record<string, string>>(STORAGE_KEYS.customIcons, {})
   );
   const [videoApps, setVideoApps] = useState<MediaAppEntry[]>(() =>
-    loadStored<MediaAppEntry[]>(STORAGE_KEYS.videoApps, VIDEO_APPS)
+    loadStored<MediaAppEntry[]>(STORAGE_KEYS.videoApps, getVideoAppsForOs())
   );
   const [musicApps, setMusicApps] = useState<MediaAppEntry[]>(() =>
-    loadStored<MediaAppEntry[]>(STORAGE_KEYS.musicApps, MUSIC_APPS)
+    loadStored<MediaAppEntry[]>(STORAGE_KEYS.musicApps, getMusicAppsForOs())
   );
   const [storeApps, setStoreApps] = useState<MediaAppEntry[]>(() =>
-    loadStored<MediaAppEntry[]>(STORAGE_KEYS.storeApps, STORE_PLATFORM_APPS)
+    loadStored<MediaAppEntry[]>(STORAGE_KEYS.storeApps, getStoreAppsForOs())
   );
   const [plugins, setPlugins] = useState<XmbPluginManifest[]>(() =>
     mergeWithBuiltinPlugins(loadStored<XmbPluginManifest[]>(STORAGE_KEYS.plugins, []))
   );
 
-  // Media, Browser, Wi-Fi, Audio/Display & Offline Cache state
-  const [wifiNetworks, setWifiNetworks] = useState<WifiNetwork[]>(INITIAL_WIFI_NETWORKS);
+  // Media, Browser, Wi-Fi, Audio/Display & Offline Cache state (no mock hardware in native builds unless Demo Mode is on)
+  const [wifiNetworks, setWifiNetworks] = useState<WifiNetwork[]>(() =>
+    settings.demoMode ? INITIAL_WIFI_NETWORKS : []
+  );
   const [wifiScanning, setWifiScanning] = useState(false);
   const [wifiConnectingSsid, setWifiConnectingSsid] = useState<string | null>(null);
-  const [bluetoothDevices, setBluetoothDevices] =
-    useState<BluetoothDevice[]>(INITIAL_BLUETOOTH_DEVICES);
-  const [audioOutputs, setAudioOutputs] = useState<AudioOutputDevice[]>(INITIAL_AUDIO_OUTPUTS);
+  const [bluetoothDevices, setBluetoothDevices] = useState<BluetoothDevice[]>(() =>
+    settings.demoMode ? INITIAL_BLUETOOTH_DEVICES : []
+  );
+  const [audioOutputs, setAudioOutputs] = useState<AudioOutputDevice[]>(() =>
+    settings.demoMode ? INITIAL_AUDIO_OUTPUTS : []
+  );
   const [cacheStats, setCacheStats] = useState<OfflineCacheStats>(() => ({
-    cachedGamesCount: INITIAL_GAMES.length,
-    cachedArtworkCount: INITIAL_GAMES.filter((g) => Boolean(g.heroArt)).length,
-    estimatedSizeKb: Math.max(12, Math.round(JSON.stringify(INITIAL_GAMES).length / 1024)),
-    lastSyncedAt: 'Just now',
+    cachedGamesCount: games.length,
+    cachedArtworkCount: games.filter((g) => Boolean(g.heroArt)).length,
+    estimatedSizeKb: Math.max(4, Math.round(JSON.stringify(games).length / 1024)),
+    lastSyncedAt: games.length > 0 ? 'Just now' : null,
     offlineReady: true,
   }));
-  const [browserOptions, setBrowserOptions] = useState<BrowserOption[]>(BROWSER_OPTIONS);
-  const [localVideos, setLocalVideos] = useState<LocalMediaFile[]>(LOCAL_VIDEOS);
-  const [localMusic, setLocalMusic] = useState<LocalMediaFile[]>(LOCAL_MUSIC_TRACKS);
+  const [browserOptions, setBrowserOptions] = useState<BrowserOption[]>(() =>
+    getBrowserOptionsForOs()
+  );
+  const [localVideos, setLocalVideos] = useState<LocalMediaFile[]>(() =>
+    settings.demoMode ? LOCAL_VIDEOS : []
+  );
+  const [localMusic, setLocalMusic] = useState<LocalMediaFile[]>(() =>
+    settings.demoMode ? LOCAL_MUSIC_TRACKS : []
+  );
   const [musicTrackIndex, setMusicTrackIndex] = useState<number>(0);
   const [isMusicPlaying, setIsMusicPlaying] = useState<boolean>(false);
 
@@ -442,7 +463,7 @@ export default function App() {
     }
   }, [storeApps]);
 
-  // Load disk themes & detect installed Windows browsers on startup
+  // Load disk themes, detect installed OS browsers, audio outputs, Wi-Fi, local media & real games on startup
   useEffect(() => {
     void desktopBridge
       .loadCustomThemes()
@@ -467,15 +488,54 @@ export default function App() {
     void desktopBridge
       .listAudioOutputs()
       .then((outputs) => {
-        if (outputs.length > 0) setAudioOutputs(outputs);
+        if (outputs.length > 0 || isNativeDesktop) setAudioOutputs(outputs);
       })
       .catch(() => {});
 
-    void readOfflineCacheStats(INITIAL_GAMES)
+    if (isNativeDesktop && !settings.demoMode) {
+      void desktopBridge
+        .scanWifiNetworks()
+        .then((nets) => setWifiNetworks(nets))
+        .catch(() => {});
+
+      void desktopBridge
+        .scanLocalMedia('video', settings.localVideoFolder)
+        .then((vids) => setLocalVideos(vids))
+        .catch(() => {});
+
+      void desktopBridge
+        .scanLocalMedia('music', settings.localMusicFolder)
+        .then((tracks) => setLocalMusic(tracks))
+        .catch(() => {});
+
+      void Promise.all([
+        desktopBridge.loadLibraryCache().catch(() => [] as GameEntry[]),
+        desktopBridge.scanLibraries(settings.customFolders).catch(() => null),
+      ]).then(([cached, scanRes]) => {
+        const merged = new Map<string, GameEntry>();
+        for (const g of cached) merged.set(g.id, g);
+        if (scanRes?.games) {
+          for (const g of scanRes.games) {
+            if (!merged.has(g.id)) merged.set(g.id, g);
+          }
+        }
+        const finalGames = Array.from(merged.values());
+        setGames((prev) => {
+          const prevMap = new Map(prev.map((g) => [g.id, g]));
+          for (const g of finalGames) {
+            if (!prevMap.has(g.id)) prevMap.set(g.id, g);
+          }
+          return Array.from(prevMap.values());
+        });
+      });
+    }
+
+    void readOfflineCacheStats(games)
       .then((stats) => {
         if (stats) setCacheStats(stats);
       })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Sync audio engine & CSS theme tokens
@@ -599,50 +659,71 @@ export default function App() {
       }
 
       xmbAudio.playLaunch();
-      const { mode } = await desktopBridge.launchGame(game, settings.autoSuspendOnLaunch);
-      const argsSuffix = game.launchArgs?.trim() ? ` ${game.launchArgs.trim()}` : '';
-      const launchCommand =
-        game.emulatorBackend === 'retroarch' && game.emulatorCore
-          ? `retroarch.exe -f -L cores\\${game.emulatorCore} "${game.executablePath}"${argsSuffix}`
-          : `${game.launchUri || game.executablePath}${argsSuffix}`;
+      try {
+        const { mode } = await desktopBridge.launchGame(game, settings.autoSuspendOnLaunch);
+        const argsSuffix = game.launchArgs?.trim() ? ` ${game.launchArgs.trim()}` : '';
+        const isMac = getOsLabels().os === 'macos';
+        const launchCommand =
+          game.emulatorBackend === 'retroarch' && game.emulatorCore
+            ? isMac
+              ? `RetroArch -f -L "${game.emulatorCore}" "${game.executablePath}"${argsSuffix}`
+              : `retroarch.exe -f -L cores\\${game.emulatorCore} "${game.executablePath}"${argsSuffix}`
+            : `${game.launchUri || game.executablePath}${argsSuffix}`;
 
-      setOverlay({
-        type: 'suspendedTarget',
-        target: {
-          id: game.id,
-          title: game.title,
-          kind: 'game',
-          launchCommand,
-          gameRef: game,
-        },
-        startedAt: Date.now(),
-        runtimeMode: mode,
-      });
+        setOverlay({
+          type: 'suspendedTarget',
+          target: {
+            id: game.id,
+            title: game.title,
+            kind: 'game',
+            launchCommand,
+            gameRef: game,
+          },
+          startedAt: Date.now(),
+          runtimeMode: mode,
+        });
+      } catch (err) {
+        xmbAudio.playError();
+        showToast(
+          `Unable to launch ${game.title}`,
+          err instanceof Error ? err.message : String(err),
+          'warning'
+        );
+      }
     },
     [settings.autoSuspendOnLaunch, showToast]
   );
 
-  // Launch Streaming / Microsoft Store / Xbox / Steam App
+  // Launch Streaming / Native Desktop / Store App
   const launchMediaApp = useCallback(
     async (app: MediaAppEntry) => {
       xmbAudio.playLaunch();
-      const { mode, commandPreview } = await desktopBridge.launchMediaApp(
-        app,
-        settings.defaultBrowser
-      );
-      setOverlay({
-        type: 'suspendedTarget',
-        target: {
-          id: app.id,
-          title: app.name,
-          kind: 'app',
-          launchCommand: commandPreview,
-        },
-        startedAt: Date.now(),
-        runtimeMode: mode,
-      });
+      try {
+        const { mode, commandPreview } = await desktopBridge.launchMediaApp(
+          app,
+          settings.defaultBrowser
+        );
+        setOverlay({
+          type: 'suspendedTarget',
+          target: {
+            id: app.id,
+            title: app.name,
+            kind: 'app',
+            launchCommand: commandPreview,
+          },
+          startedAt: Date.now(),
+          runtimeMode: mode,
+        });
+      } catch (err) {
+        xmbAudio.playError();
+        showToast(
+          `Unable to launch ${app.name}`,
+          err instanceof Error ? err.message : String(err),
+          'warning'
+        );
+      }
     },
-    [settings.defaultBrowser]
+    [settings.defaultBrowser, showToast]
   );
 
   // Launch Web Browser (asks for default browser on first launch!)
@@ -662,20 +743,33 @@ export default function App() {
       xmbAudio.playLaunch();
       const browserName =
         browserOptions.find((b) => b.id === chosen)?.name ?? 'Default Web Browser';
-      const { mode, commandPreview } = await desktopBridge.launchBrowser(chosen, url);
-      setOverlay({
-        type: 'suspendedTarget',
-        target: {
-          id: `browser-${chosen}`,
-          title: url ? `${browserName} — ${url.replace(/^https?:\/\//, '')}` : browserName,
-          kind: 'browser',
-          launchCommand: commandPreview,
-        },
-        startedAt: Date.now(),
-        runtimeMode: mode,
-      });
+      try {
+        const { mode, commandPreview } = await desktopBridge.launchBrowser(
+          chosen,
+          url,
+          browserOptions
+        );
+        setOverlay({
+          type: 'suspendedTarget',
+          target: {
+            id: `browser-${chosen}`,
+            title: url ? `${browserName} — ${url.replace(/^https?:\/\//, '')}` : browserName,
+            kind: 'browser',
+            launchCommand: commandPreview,
+          },
+          startedAt: Date.now(),
+          runtimeMode: mode,
+        });
+      } catch (err) {
+        xmbAudio.playError();
+        showToast(
+          `Unable to launch ${browserName}`,
+          err instanceof Error ? err.message : String(err),
+          'warning'
+        );
+      }
     },
-    [browserOptions, settings.defaultBrowser]
+    [browserOptions, settings.defaultBrowser, showToast]
   );
 
   // Music transport controls (shared by Music library, mini-bar, and Hold-Guide Quick Menu)
@@ -864,7 +958,7 @@ export default function App() {
         if (parsed.settings && typeof parsed.settings === 'object') {
           const incoming = parsed.settings as Partial<AppSettings>;
           setSettings({
-            ...DEFAULT_SETTINGS,
+            ...getDefaultSettingsForOs(isTauriRuntime()),
             ...incoming,
             categoryOrder: normalizeCategoryOrder(incoming.categoryOrder),
           });
@@ -992,7 +1086,21 @@ export default function App() {
 
   const handleLaunchDiscordApp = useCallback(() => {
     setQuickMenuOpen(false);
-    void launchMediaApp(DISCORD_DESKTOP_APP);
+    const isMac = getOsLabels().os === 'macos';
+    void launchMediaApp({
+      id: 'app-discord-desktop',
+      category: 'apps',
+      name: 'Discord',
+      subtitle: isMac ? 'macOS App · Voice & Rich Presence' : 'Desktop Client · Voice & Rich Presence',
+      launchMethod: isMac ? 'executable' : 'uri',
+      executablePath: isMac ? '/Applications/Discord.app' : undefined,
+      uri: isMac ? 'https://discord.com/app' : 'discord://',
+      wingetId: 'Discord.Discord',
+      brewCask: 'discord',
+      accentColor: '#5865F2',
+      shortBadge: 'DC',
+      iconKey: 'discord',
+    });
   }, [launchMediaApp]);
 
   // Open Local Video or Play Local Music
@@ -1086,6 +1194,62 @@ export default function App() {
       setScanning(false);
     }
   }, [scanning, settings.customFolders, showToast]);
+
+  const handleToggleDemoMode = useCallback(async () => {
+    const nextDemo = !settings.demoMode;
+    xmbAudio.playConfirm();
+    setSettings((s) => ({ ...s, demoMode: nextDemo }));
+
+    if (nextDemo) {
+      setGames(INITIAL_GAMES);
+      setLocalVideos(LOCAL_VIDEOS);
+      setLocalMusic(LOCAL_MUSIC_TRACKS);
+      setWifiNetworks(INITIAL_WIFI_NETWORKS);
+      setBluetoothDevices(INITIAL_BLUETOOTH_DEVICES);
+      setAudioOutputs(INITIAL_AUDIO_OUTPUTS);
+      showToast(
+        'Developer Demo Mode Enabled',
+        'Loaded sample games, ROMs, local media, and mock hardware.',
+        'info'
+      );
+      return;
+    }
+
+    // Turning Demo Mode OFF: purge all sample fixtures and load real native system data
+    setGames([]);
+    setLocalVideos([]);
+    setLocalMusic([]);
+    setBluetoothDevices([]);
+    if (isNativeDesktop) {
+      const [scanRes, vids, tracks, nets, outputs] = await Promise.all([
+        desktopBridge.scanLibraries(settings.customFolders).catch(() => null),
+        desktopBridge.scanLocalMedia('video', settings.localVideoFolder).catch(() => []),
+        desktopBridge.scanLocalMedia('music', settings.localMusicFolder).catch(() => []),
+        desktopBridge.scanWifiNetworks().catch(() => []),
+        desktopBridge.listAudioOutputs().catch(() => []),
+      ]);
+      setGames(scanRes?.games ?? []);
+      setLocalVideos(vids);
+      setLocalMusic(tracks);
+      setWifiNetworks(nets);
+      setAudioOutputs(outputs);
+    } else {
+      setWifiNetworks([]);
+      setAudioOutputs([]);
+    }
+    showToast(
+      'Demo Mode Disabled',
+      'Cleared sample fixtures — showing only your real system libraries.',
+      'success'
+    );
+  }, [
+    isNativeDesktop,
+    settings.customFolders,
+    settings.demoMode,
+    settings.localMusicFolder,
+    settings.localVideoFolder,
+    showToast,
+  ]);
 
   const activeCategory = orderedCategories[categoryIndex]?.id ?? 'favorites';
 
@@ -1510,6 +1674,65 @@ export default function App() {
           },
         ];
       }
+
+      if (groupId === 'developer') {
+        const osLabels = getOsLabels();
+        return [
+          {
+            id: 'dev-demo-mode',
+            title: 'Demo Mode (Sample Games & Mock Media)',
+            subtitle: settings.demoMode
+              ? 'Showing built-in showcase games, ROMs & mock media · Select to disable'
+              : 'Disabled (real system libraries only) · Select to load sample demo data',
+            valueLabel: settings.demoMode ? 'Enabled' : 'Off',
+            icon: () => <Wrench className="h-7 w-7 text-amber-300" />,
+            onActivate: () => {
+              void handleToggleDemoMode();
+            },
+          },
+          {
+            id: 'dev-runtime-info',
+            title: 'Runtime Environment',
+            subtitle: isNativeDesktop
+              ? `Native Tauri Desktop Executable · ${osLabels.osName} (${osLabels.storeInstallHint})`
+              : `Browser Web Preview · ${osLabels.osName} (native OS calls simulated)`,
+            valueLabel: isNativeDesktop ? 'Native' : 'Preview',
+            icon: () => <Monitor className="h-7 w-7 text-sky-300" />,
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              showToast(
+                isNativeDesktop ? 'Native Desktop Runtime Active' : 'Web Preview Runtime',
+                `OS: ${osLabels.osName} · Demo Mode: ${settings.demoMode ? 'On' : 'Off'}`
+              );
+            },
+          },
+          {
+            id: 'dev-reset-setup',
+            title: 'Reset Cached Data & Re-run Setup',
+            subtitle: 'Clear saved settings, app lists & game cache, then launch the Setup Guide',
+            icon: () => <RotateCcw className="h-7 w-7 text-rose-300" />,
+            onActivate: () => {
+              xmbAudio.playCancel();
+              Object.values(STORAGE_KEYS).forEach((k) => {
+                try {
+                  localStorage.removeItem(k);
+                } catch {
+                  // ignore
+                }
+              });
+              const fresh = getDefaultSettingsForOs(isNativeDesktop);
+              setSettings(fresh);
+              setGames(fresh.demoMode ? INITIAL_GAMES : []);
+              setVideoApps(getVideoAppsForOs());
+              setMusicApps(getMusicAppsForOs());
+              setStoreApps(getStoreAppsForOs());
+              setSubFolder(null);
+              setOverlay({ type: 'setupGuide' });
+              showToast('Reset complete', 'Re-opened Initial Setup Guide.', 'info');
+            },
+          },
+        ];
+      }
     }
 
     // 2. Emulators sub-folder (Individual console ROM list)
@@ -1917,7 +2140,7 @@ export default function App() {
         {
           id: 'group-setup-guide',
           title: 'Initial Setup Guide',
-          subtitle: 'Re-run service picker, Microsoft Store downloads & console setup',
+          subtitle: `Re-run service picker, ${osLabels.storeInstallHint} setup & console preferences`,
           valueLabel: 'Wizard',
           icon: () => <Sparkles className="h-8 w-8 text-sky-300" />,
           onActivate: () => {
@@ -1925,10 +2148,53 @@ export default function App() {
             setOverlay({ type: 'setupGuide' });
           },
         },
+        {
+          id: 'group-developer-options',
+          title: 'Developer Options',
+          subtitle: settings.demoMode
+            ? 'Demo Mode active (sample data) · Runtime diagnostics & reset'
+            : 'Demo Mode (Off) · Runtime diagnostics & cache reset',
+          valueLabel: settings.demoMode ? 'Demo On' : undefined,
+          hasSubFolder: true,
+          icon: () => <Wrench className="h-8 w-8 text-amber-300" />,
+          onActivate: () => {
+            xmbAudio.playConfirm();
+            setSubFolder({
+              category: 'settings',
+              id: 'developer',
+              label: 'Developer Options',
+            });
+            setSubItemIndex(0);
+          },
+        },
       ];
     }
 
     if (activeCategory === 'library') {
+      if (visibleLibraryGames.length === 0) {
+        return [
+          {
+            id: 'library-empty-scan',
+            title: scanning ? 'Scanning Installed Games…' : 'Scan Installed Game Libraries',
+            subtitle:
+              'Auto-detect games from Steam, Epic, GOG, Battle.net & custom folders on this machine',
+            icon: () => <RefreshCw className={`h-7 w-7 text-sky-300 ${scanning ? 'animate-spin' : ''}`} />,
+            onActivate: () => {
+              void handleScanLibraries();
+            },
+          },
+          {
+            id: 'library-empty-folders',
+            title: 'Add Custom Game Folder…',
+            subtitle: `Point pcXMB at any folder containing games (${getOsLabels().executableHint})`,
+            icon: () => <FolderCog className="h-7 w-7 text-white/90" />,
+            onActivate: () => {
+              xmbAudio.playDrawer(true);
+              setOverlay({ type: 'customFolders' });
+            },
+          },
+        ];
+      }
       return visibleLibraryGames.map((game) => ({
         id: game.id,
         title: game.title,
@@ -1952,6 +2218,23 @@ export default function App() {
     }
 
     if (activeCategory === 'favorites') {
+      if (favoriteGames.length === 0) {
+        return [
+          {
+            id: 'favorites-empty-hint',
+            title: 'No Favorite Games Yet',
+            subtitle: 'Press Triangle / Y (or Tab / Right-Click) on any game in Library to pin it here',
+            icon: () => <Star className="h-7 w-7 text-white/75" />,
+            onActivate: () => {
+              const libIdx = orderedCategories.findIndex((c) => c.id === 'library');
+              if (libIdx >= 0) {
+                xmbAudio.playTick('horizontal');
+                setCategoryIndex(libIdx);
+              }
+            },
+          },
+        ];
+      }
       return favoriteGames.map((game) => ({
         id: game.id,
         title: game.title,
@@ -1967,7 +2250,7 @@ export default function App() {
     }
 
     if (activeCategory === 'emulators') {
-      return EMULATOR_GROUPS.map((group) => {
+      return osEmulatorGroups.map((group) => {
         const count = games.filter(
           (g) => g.platform === group.id && (settings.showHiddenGames || !g.isHidden)
         ).length;
@@ -2133,22 +2416,26 @@ export default function App() {
       void desktopBridge.setFullscreenBorderless(result.fullscreenBorderless);
       void desktopBridge.setStartWithWindows(result.startWithWindows);
 
-      // Apply chosen Video, Music, and Store/Social services
+      // Apply chosen OS-tailored Video, Music, and Store/Social services (respecting empty selections!)
+      const osVideoCatalog = getVideoAppsForOs();
+      const osMusicCatalog = getMusicAppsForOs();
+      const osStoreCatalog = getStoreAppsForOs();
+
       const nextVideo = [
-        ...VIDEO_APPS.filter((a) => result.selectedVideoAppIds.includes(a.id)),
+        ...osVideoCatalog.filter((a) => result.selectedVideoAppIds.includes(a.id)),
         ...result.extraCatalogApps.filter((a) => a.category === 'video'),
       ];
       const nextMusic = [
-        ...MUSIC_APPS.filter((a) => result.selectedMusicAppIds.includes(a.id)),
+        ...osMusicCatalog.filter((a) => result.selectedMusicAppIds.includes(a.id)),
         ...result.extraCatalogApps.filter((a) => a.category === 'music'),
       ];
-      const nextStore = STORE_PLATFORM_APPS.filter((a) =>
+      const nextStore = osStoreCatalog.filter((a) =>
         result.selectedStoreAppIds.includes(a.id)
       );
 
-      if (nextVideo.length > 0) setVideoApps(nextVideo);
-      if (nextMusic.length > 0) setMusicApps(nextMusic);
-      if (nextStore.length > 0) setStoreApps(nextStore);
+      setVideoApps(nextVideo);
+      setMusicApps(nextMusic);
+      setStoreApps(nextStore);
 
       if (result.storeInstallCommands.length > 0) {
         void desktopBridge.installStoreApps(result.storeInstallCommands);
@@ -2158,8 +2445,8 @@ export default function App() {
       showToast(
         'pcXMB setup complete',
         result.storeInstallCommands.length > 0
-          ? `Configured ${nextVideo.length + nextMusic.length + nextStore.length} apps & queued ${result.storeInstallCommands.length} Store installs.`
-          : 'Your console layout and services are ready.',
+          ? `Configured ${nextVideo.length + nextMusic.length + nextStore.length} apps & queued ${result.storeInstallCommands.length} ${getOsLabels().storeInstallHint} installs.`
+          : `Configured ${nextVideo.length + nextMusic.length + nextStore.length} apps for your console layout.`,
         'success'
       );
     },
@@ -2361,7 +2648,7 @@ export default function App() {
         case 'open': {
           setOverlay({ type: 'none' });
           if (overlay.targetKind === 'emulator' && overlay.platform) {
-            const group = EMULATOR_GROUPS.find((g) => g.id === overlay.platform);
+            const group = osEmulatorGroups.find((g) => g.id === overlay.platform);
             if (group) {
               xmbAudio.playConfirm();
               setSubFolder({ category: 'emulators', id: group.id, label: group.name });
@@ -2414,7 +2701,16 @@ export default function App() {
         }
       }
     },
-    [handleResetCustomIcon, launchMediaApp, musicApps, overlay, showToast, storeApps, videoApps]
+    [
+      handleResetCustomIcon,
+      launchMediaApp,
+      musicApps,
+      osEmulatorGroups,
+      overlay,
+      showToast,
+      storeApps,
+      videoApps,
+    ]
   );
 
   // Power Action Executor
@@ -3451,7 +3747,7 @@ export default function App() {
       {overlay.type === 'addMediaApp' && (
         <AddMediaAppModal
           targetCategory={overlay.targetCategory}
-          systemApps={SYSTEM_APP_CATALOG}
+          systemApps={osSystemAppCatalog}
           existingApps={overlay.targetCategory === 'video' ? videoApps : musicApps}
           theme={activeTheme}
           onAddApp={(newApp) => {

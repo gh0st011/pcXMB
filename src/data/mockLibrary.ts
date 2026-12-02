@@ -109,6 +109,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   displayOutputMode: 'tv-only',
   performanceOverlayEnabled: false,
   performanceOverlayMode: 'compact',
+  demoMode: false,
 };
 
 export const DISCORD_VOICE_CHANNELS: DiscordVoiceChannel[] = [

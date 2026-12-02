@@ -14,11 +14,11 @@ import {
   Music2,
 } from 'lucide-react';
 import {
-  MUSIC_APPS,
-  STORE_PLATFORM_APPS,
-  SYSTEM_APP_CATALOG,
-  VIDEO_APPS,
-} from '../data/mockLibrary';
+  getMusicAppsForOs,
+  getStoreAppsForOs,
+  getSystemAppCatalogForOs,
+  getVideoAppsForOs,
+} from '../data/osCatalog';
 import { getOsLabels } from '../lib/platform';
 import {
   BrowserId,
@@ -72,18 +72,30 @@ export function SetupGuideModal({
   onComplete,
   onSkip,
 }: SetupGuideModalProps) {
+  const osLabels = getOsLabels();
+  const isMac = osLabels.os === 'macos';
   const [step, setStep] = useState<number>(0);
 
+  const osVideoDefaults = useMemo(() => getVideoAppsForOs(osLabels.os), [osLabels.os]);
+  const osMusicDefaults = useMemo(() => getMusicAppsForOs(osLabels.os), [osLabels.os]);
+  const osStoreDefaults = useMemo(() => getStoreAppsForOs(osLabels.os), [osLabels.os]);
+  const osSystemCatalog = useMemo(() => getSystemAppCatalogForOs(osLabels.os), [osLabels.os]);
+
   // Step 1: Console & Browser prefs
-  const [selectedBrowser, setSelectedBrowser] = useState<BrowserId>(currentBrowser ?? 'edge');
+  const fallbackBrowserId: BrowserId =
+    browserOptions.find((b) => b.installed)?.id ?? (isMac ? 'safari' : 'edge');
+  const [selectedBrowser, setSelectedBrowser] = useState<BrowserId>(
+    currentBrowser ?? fallbackBrowserId
+  );
   const [glyphMode, setGlyphMode] = useState<ControllerGlyphMode>(currentGlyphMode);
   const [fullscreen, setFullscreen] = useState<boolean>(currentFullscreen);
   const [startWithWindows, setStartWithWindows] = useState<boolean>(currentStartWithWindows);
 
-  // Step 2: Video services (built-in + Store catalog)
+  // Step 2: Video services (OS-tailored built-in + extra catalog)
   const videoCandidates = useMemo(() => {
-    const extras: MediaAppEntry[] = SYSTEM_APP_CATALOG.filter((a) => a.categoryHint === 'video').map(
-      (a) => ({
+    const extras: MediaAppEntry[] = osSystemCatalog
+      .filter((a) => a.categoryHint === 'video')
+      .map((a) => ({
         id: a.id,
         category: 'video',
         name: a.name,
@@ -94,18 +106,19 @@ export function SetupGuideModal({
         executablePath: a.executablePath,
         wingetId: a.wingetId,
         storeProductId: a.storeProductId,
+        brewCask: a.brewCask,
         accentColor: a.accentColor,
         shortBadge: a.shortBadge,
         iconKey: a.iconKey,
         isCustomAdded: true,
-      })
-    );
-    return [...VIDEO_APPS, ...extras];
-  }, []);
+      }));
+    return [...osVideoDefaults, ...extras];
+  }, [osSystemCatalog, osVideoDefaults]);
 
   const musicCandidates = useMemo(() => {
-    const extras: MediaAppEntry[] = SYSTEM_APP_CATALOG.filter((a) => a.categoryHint === 'music').map(
-      (a) => ({
+    const extras: MediaAppEntry[] = osSystemCatalog
+      .filter((a) => a.categoryHint === 'music')
+      .map((a) => ({
         id: a.id,
         category: 'music',
         name: a.name,
@@ -116,37 +129,33 @@ export function SetupGuideModal({
         executablePath: a.executablePath,
         wingetId: a.wingetId,
         storeProductId: a.storeProductId,
+        brewCask: a.brewCask,
         accentColor: a.accentColor,
         shortBadge: a.shortBadge,
         iconKey: a.iconKey,
         isCustomAdded: true,
-      })
-    );
-    return [...MUSIC_APPS, ...extras];
-  }, []);
+      }));
+    return [...osMusicDefaults, ...extras];
+  }, [osMusicDefaults, osSystemCatalog]);
 
-  const [selectedVideoIds, setSelectedVideoIds] = useState<string[]>([
-    'video-youtube',
-    'video-netflix',
-    'video-plex',
-    'video-prime',
-    'video-disney',
-    'video-twitch',
-  ]);
-  const [selectedMusicIds, setSelectedMusicIds] = useState<string[]>([
-    'music-spotify',
-    'music-ytmusic',
-    'music-apple',
-    'music-soundcloud',
-  ]);
-  const [selectedStoreIds, setSelectedStoreIds] = useState<string[]>(
-    STORE_PLATFORM_APPS.map((a) => a.id)
+  const [selectedVideoIds, setSelectedVideoIds] = useState<string[]>(() =>
+    osVideoDefaults.map((a) => a.id)
+  );
+  const [selectedMusicIds, setSelectedMusicIds] = useState<string[]>(() =>
+    osMusicDefaults.map((a) => a.id)
+  );
+  const [selectedStoreIds, setSelectedStoreIds] = useState<string[]>(() =>
+    osStoreDefaults.map((a) => a.id)
   );
   const [selectedThemeId, setSelectedThemeId] = useState<string>(activeTheme.id);
 
-  // Simulated Microsoft Store / winget download progress
+  // Native package install progress
   const [installing, setInstalling] = useState(false);
-  const [installProgress, setInstallProgress] = useState<{ current: string; done: number; total: number }>({
+  const [installProgress, setInstallProgress] = useState<{
+    current: string;
+    done: number;
+    total: number;
+  }>({
     current: '',
     done: 0,
     total: 0,
@@ -156,27 +165,48 @@ export function SetupGuideModal({
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
+  const getAppInstallBadge = (app: MediaAppEntry): string => {
+    if (isMac) {
+      if (app.brewCask) return `macOS App · brew cask (${app.brewCask})`;
+      if (app.launchMethod === 'executable') return 'Built-in macOS App';
+      if (app.launchMethod === 'uri') return 'macOS App Protocol';
+      return 'Web App';
+    }
+    if (app.wingetId || app.storeProductId) return 'Microsoft Store / WinGet';
+    if (app.launchMethod === 'executable') return 'Windows Desktop App';
+    return 'Fullscreen TV Web App';
+  };
+
   const selectedStoreDownloads = useMemo(() => {
     const allSelected = [
       ...videoCandidates.filter((a) => selectedVideoIds.includes(a.id)),
       ...musicCandidates.filter((a) => selectedMusicIds.includes(a.id)),
-      ...STORE_PLATFORM_APPS.filter((a) => selectedStoreIds.includes(a.id)),
+      ...osStoreDefaults.filter((a) => selectedStoreIds.includes(a.id)),
     ];
-    return allSelected.filter((a) => Boolean(a.wingetId || a.storeProductId));
-  }, [musicCandidates, selectedMusicIds, selectedStoreIds, selectedVideoIds, videoCandidates]);
+    return allSelected.filter((a) =>
+      isMac ? Boolean(a.brewCask) : Boolean(a.wingetId || a.storeProductId)
+    );
+  }, [
+    isMac,
+    musicCandidates,
+    osStoreDefaults,
+    selectedMusicIds,
+    selectedStoreIds,
+    selectedVideoIds,
+    videoCandidates,
+  ]);
 
   const handleFinishAndInstall = async () => {
     if (installing) return;
     setInstalling(true);
     const downloads = selectedStoreDownloads;
     const total = Math.max(1, downloads.length);
-    const commands: string[] = [];
+    const packageIds: string[] = [];
 
     for (let i = 0; i < downloads.length; i++) {
       const app = downloads[i];
-      const pkgId = app.wingetId || app.storeProductId || app.id;
-      const sourceFlag = app.storeProductId ? ' --source msstore' : '';
-      commands.push(`winget install --id ${pkgId}${sourceFlag} --accept-package-agreements --silent`);
+      const pkgId = isMac ? app.brewCask : app.wingetId || app.storeProductId;
+      if (pkgId) packageIds.push(pkgId);
       setInstallProgress({ current: `Configuring ${app.name}…`, done: i + 1, total });
       await new Promise((r) => setTimeout(r, 170));
     }
@@ -196,7 +226,7 @@ export function SetupGuideModal({
       selectedMusicAppIds: selectedMusicIds,
       selectedStoreAppIds: selectedStoreIds,
       extraCatalogApps,
-      storeInstallCommands: commands,
+      storeInstallCommands: packageIds,
     });
   };
 
@@ -403,7 +433,7 @@ export function SetupGuideModal({
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium text-white">{app.name}</div>
                           <div className="truncate text-[11px] text-slate-300/75">
-                            {app.wingetId ? 'Microsoft Store / WinGet' : 'Fullscreen TV Web App'}
+                            {getAppInstallBadge(app)}
                           </div>
                         </div>
                       </div>
@@ -456,7 +486,7 @@ export function SetupGuideModal({
                           <div className="min-w-0">
                             <div className="truncate text-sm font-medium text-white">{app.name}</div>
                             <div className="truncate text-[11px] text-slate-300/75">
-                              {app.wingetId ? 'Store / Desktop App' : 'Web App'}
+                              {getAppInstallBadge(app)}
                             </div>
                           </div>
                         </div>
@@ -477,10 +507,12 @@ export function SetupGuideModal({
 
               <div>
                 <div className="mb-2.5 text-xs font-medium text-slate-300">
-                  Social & Gaming Platforms (Discord, Xbox Game Pass, Steam)
+                  {isMac
+                    ? 'Social & Gaming Platforms (Steam, Discord, Xbox Cloud)'
+                    : 'Social & Gaming Platforms (Discord, Xbox Game Pass, Steam)'}
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {STORE_PLATFORM_APPS.map((app) => {
+                  {osStoreDefaults.map((app) => {
                     const checked = selectedStoreIds.includes(app.id);
                     return (
                       <button

@@ -1,10 +1,10 @@
 import {
-  BROWSER_OPTIONS,
   INITIAL_AUDIO_OUTPUTS,
   INITIAL_WIFI_NETWORKS,
   LOCAL_MUSIC_TRACKS,
   LOCAL_VIDEOS,
 } from '../data/mockLibrary';
+import { getBrowserOptionsForOs } from '../data/osCatalog';
 import {
   AppSettings,
   AudioOutputDevice,
@@ -18,26 +18,48 @@ import {
   ThemeConfig,
   WifiNetwork,
 } from '../types/xmb';
+import { detectHostOs, getOsLabels } from './platform';
 
 interface TauriInternals {
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
+interface TauriGlobal {
+  core?: {
+    invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: TauriInternals;
+    __TAURI__?: TauriGlobal;
   }
+}
+
+function getTauriInvoke():
+  | (<T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>)
+  | null {
+  if (typeof window === 'undefined') return null;
+  if (typeof window.__TAURI_INTERNALS__?.invoke === 'function') {
+    return window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
+  }
+  if (typeof window.__TAURI__?.core?.invoke === 'function') {
+    return window.__TAURI__.core.invoke.bind(window.__TAURI__.core);
+  }
+  return null;
 }
 
 export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__?.invoke);
+  return getTauriInvoke() !== null;
 }
 
 async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (!window.__TAURI_INTERNALS__?.invoke) {
+  const invokeFn = getTauriInvoke();
+  if (!invokeFn) {
     throw new Error(`Tauri runtime unavailable for command: ${cmd}`);
   }
-  return window.__TAURI_INTERNALS__.invoke<T>(cmd, args);
+  return invokeFn<T>(cmd, args);
 }
 
 export interface ScanResult {
@@ -59,18 +81,21 @@ export const desktopBridge = {
       const games = await invokeTauri<GameEntry[]>('scan_game_libraries', {
         customFolders,
       });
+      const isMac = detectHostOs() === 'macos';
       return {
         discoveredCount: games.length,
-        sources: [
-          'Steam',
-          'Epic Games',
-          'GOG Galaxy',
-          'Xbox / Game Pass',
-          'EA App',
-          'Ubisoft Connect',
-          'Battle.net',
-          'Custom Folders & ROMs',
-        ],
+        sources: isMac
+          ? ['Steam', 'Epic Games', 'GOG Galaxy', 'Battle.net', 'Custom Folders & ROMs']
+          : [
+              'Steam',
+              'Epic Games',
+              'GOG Galaxy',
+              'Xbox / Game Pass',
+              'EA App',
+              'Ubisoft Connect',
+              'Battle.net',
+              'Custom Folders & ROMs',
+            ],
         games,
       };
     }
@@ -143,8 +168,16 @@ export const desktopBridge = {
     app: MediaAppEntry,
     preferredBrowser: BrowserId | null
   ): Promise<{ mode: 'tauri' | 'preview'; commandPreview: string }> {
-    const commandPreview =
-      app.launchMethod === 'discord'
+    const isMac = detectHostOs() === 'macos';
+    const commandPreview = isMac
+      ? app.launchMethod === 'discord'
+        ? 'open -a "Discord"'
+        : app.launchMethod === 'executable' && app.executablePath
+          ? `open -a "${app.executablePath}"`
+          : app.launchMethod === 'uri' && app.uri
+            ? `open "${app.uri}"`
+            : `open -a "${preferredBrowser || 'Safari'}" "${app.uri || ''}"`
+      : app.launchMethod === 'discord'
         ? '%LOCALAPPDATA%\\Discord\\Update.exe --processStart Discord.exe'
         : app.launchMethod === 'uwp-store' && app.aumid
           ? `explorer.exe shell:AppsFolder\\${app.aumid}`
@@ -169,19 +202,25 @@ export const desktopBridge = {
     if (isTauriRuntime()) {
       return invokeTauri<BrowserOption[]>('detect_installed_browsers');
     }
-    return BROWSER_OPTIONS;
+    return getBrowserOptionsForOs();
   },
 
   async launchBrowser(
     browserId: BrowserId,
-    url?: string
+    url?: string,
+    knownOptions?: BrowserOption[]
   ): Promise<{ mode: 'tauri' | 'preview'; commandPreview: string }> {
-    const opt = BROWSER_OPTIONS.find((b) => b.id === browserId) ?? BROWSER_OPTIONS[0];
+    const isMac = detectHostOs() === 'macos';
+    const catalog = knownOptions && knownOptions.length > 0 ? knownOptions : getBrowserOptionsForOs();
+    const opt = catalog.find((b) => b.id === browserId) ?? catalog[0];
     const targetUrl = url?.trim() || 'https://www.google.com';
-    const commandPreview =
-      browserId === 'system'
+    const commandPreview = isMac
+      ? browserId === 'system'
+        ? `open "${targetUrl}"`
+        : `open -a "${opt?.name || browserId}" "${targetUrl}"`
+      : browserId === 'system'
         ? `cmd /C start "" "${targetUrl}"`
-        : `"${opt.executablePath}" --start-fullscreen "${targetUrl}"`;
+        : `"${opt?.executablePath || browserId}" --start-fullscreen "${targetUrl}"`;
 
     if (isTauriRuntime()) {
       await invokeTauri('launch_web_browser', {
@@ -207,7 +246,8 @@ export const desktopBridge = {
   async openLocalMediaFile(
     file: LocalMediaFile
   ): Promise<{ mode: 'tauri' | 'preview'; commandPreview: string }> {
-    const commandPreview = `cmd /C start "" "${file.filePath}"`;
+    const isMac = detectHostOs() === 'macos';
+    const commandPreview = isMac ? `open "${file.filePath}"` : `cmd /C start "" "${file.filePath}"`;
     if (isTauriRuntime()) {
       await invokeTauri('open_local_media_file', { filePath: file.filePath });
       return { mode: 'tauri', commandPreview };
@@ -255,7 +295,7 @@ export const desktopBridge = {
       return invokeTauri<string>('connect_wifi_network', { ssid, password });
     }
     await new Promise((r) => setTimeout(r, 700));
-    return `Connected to ${ssid} via Windows WLAN service.`;
+    return `Connected to ${ssid} via ${getOsLabels().osName} Wi-Fi.`;
   },
 
   async disconnectWifi(): Promise<string> {
@@ -274,8 +314,7 @@ export const desktopBridge = {
 
   async listAudioOutputs(): Promise<AudioOutputDevice[]> {
     if (isTauriRuntime()) {
-      const devices = await invokeTauri<AudioOutputDevice[]>('list_audio_output_devices');
-      if (devices.length > 0) return devices;
+      return invokeTauri<AudioOutputDevice[]>('list_audio_output_devices');
     }
     return INITIAL_AUDIO_OUTPUTS;
   },
@@ -309,16 +348,17 @@ export const desktopBridge = {
   },
 
   async executePowerAction(action: PowerActionType): Promise<string> {
+    const osName = getOsLabels().osName;
     if (isTauriRuntime()) {
       await invokeTauri('execute_power_command', { action });
-      return `Executed Windows ${action} command.`;
+      return `Executed ${osName} ${action} command.`;
     }
 
     const labels: Record<PowerActionType, string> = {
-      sleep: 'Windows Sleep signal simulated (native rundll32 SetSuspendState runs in Tauri build).',
-      restart: 'Windows Restart signal simulated (native shutdown /r /t 0 runs in Tauri build).',
-      shutdown: 'Windows Shutdown signal simulated (native shutdown /s /t 0 runs in Tauri build).',
-      exit: 'Exit to Windows Desktop simulated (native app.exit(0) closes pcXMB on Windows).',
+      sleep: `${osName} Sleep signal simulated (runs natively in desktop build).`,
+      restart: `${osName} Restart signal simulated (runs natively in desktop build).`,
+      shutdown: `${osName} Shutdown signal simulated (runs natively in desktop build).`,
+      exit: `Exit to ${osName} Desktop simulated (native app.exit(0) closes pcXMB).`,
     };
     return labels[action];
   },
@@ -361,9 +401,9 @@ export const desktopBridge = {
     }
   },
 
-  async installStoreApps(wingetIds: string[]): Promise<void> {
-    if (isTauriRuntime() && wingetIds.length > 0) {
-      await invokeTauri('install_store_apps', { packageIds: wingetIds });
+  async installStoreApps(packageIds: string[]): Promise<void> {
+    if (isTauriRuntime() && packageIds.length > 0) {
+      await invokeTauri('install_store_apps', { packageIds });
     }
   },
 
@@ -379,7 +419,7 @@ export const desktopBridge = {
     }
     return enabled
       ? 'Portable Mode active — storing configs, themes, and library cache in ./pcXMB-data/'
-      : 'Standard Windows AppData storage active.';
+      : `Standard ${getOsLabels().storageLabel} storage active.`;
   },
 
   async saveLibraryCache(games: GameEntry[]): Promise<number> {
@@ -425,7 +465,6 @@ export const desktopBridge = {
       return { ...snap, source: 'native' };
     }
 
-    // Smooth deterministic-wave hardware profile for browser preview testing
     const t = Date.now() / 1000;
     const waveA = Math.sin(t * 0.7) * 0.5 + 0.5;
     const waveB = Math.cos(t * 0.45) * 0.5 + 0.5;

@@ -94,7 +94,7 @@ export function AddMediaAppModal({
                   tab === 'custom' ? 'bg-white text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Custom .exe / URL
+                {getOsLabels().os === 'macos' ? 'Custom .app / URL' : 'Custom .exe / URL'}
               </button>
             </div>
             <button
@@ -149,7 +149,14 @@ export function AddMediaAppModal({
                               {app.name}
                             </span>
                             <span className="text-[11px] text-slate-400">
-                              · {app.installed ? 'Installed' : 'Store Package'}
+                              ·{' '}
+                              {app.installed
+                                ? 'Installed'
+                                : app.brewCask
+                                  ? 'Homebrew Cask'
+                                  : app.launchMethod === 'web-app'
+                                    ? 'Web App'
+                                    : 'Store Package'}
                             </span>
                           </div>
                           <div className="mt-0.5 truncate text-xs text-slate-300/75">
@@ -181,6 +188,7 @@ export function AddMediaAppModal({
                               uri: app.uri,
                               executablePath: app.executablePath,
                               wingetId: app.wingetId,
+                              brewCask: app.brewCask,
                               storeProductId: app.storeProductId,
                               accentColor: app.accentColor,
                               shortBadge: app.shortBadge,
@@ -281,7 +289,11 @@ export function AddMediaAppModal({
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-200">
-                  {customMode === 'executable' ? 'Executable Path (.exe)' : 'Website URL'}
+                  {customMode === 'executable'
+                    ? getOsLabels().os === 'macos'
+                      ? 'Application Path (.app)'
+                      : 'Executable Path (.exe)'
+                    : 'Website URL'}
                 </label>
                 <input
                   type="text"
@@ -290,7 +302,9 @@ export function AddMediaAppModal({
                   onChange={(e) => setCustomPathOrUrl(e.target.value)}
                   placeholder={
                     customMode === 'executable'
-                      ? 'C:\\Program Files\\MyMediaApp\\app.exe'
+                      ? getOsLabels().os === 'macos'
+                        ? '/Applications/IINA.app'
+                        : 'C:\\Program Files\\MyMediaApp\\app.exe'
                       : 'https://nebula.tv'
                   }
                   className="font-mono-tabular w-full rounded-md border border-white/15 bg-black/45 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-white/50 focus:outline-none"

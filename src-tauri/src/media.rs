@@ -219,7 +219,7 @@ pub fn detect_installed_browsers() -> Vec<BrowserOption> {
     list
 }
 
-/// Launches the chosen default web browser (optionally opening a target URL in fullscreen)
+/// Launches the chosen default web browser (optionally opening a target URL)
 pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
     let target_url = if url.trim().is_empty() {
         "https://www.google.com"
@@ -227,28 +227,58 @@ pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
         url.trim()
     };
 
-    if browser_id != "system" {
-        if let Some(exe) = resolve_browser_executable(browser_id) {
-            if cfg!(target_os = "macos") && exe.extension().and_then(|e| e.to_str()) == Some("app") {
-                Command::new("open")
-                    .args(["-a", &exe.to_string_lossy(), target_url])
-                    .spawn()
+    #[cfg(target_os = "macos")]
+    {
+        if browser_id != "system" {
+            let mac_app_name = match browser_id {
+                "safari" => Some("Safari"),
+                "chrome" => Some("Google Chrome"),
+                "firefox" => Some("Firefox"),
+                "brave" => Some("Brave Browser"),
+                "edge" => Some("Microsoft Edge"),
+                "opera" => {
+                    if Path::new("/Applications/Opera GX.app").exists() {
+                        Some("Opera GX")
+                    } else {
+                        Some("Opera")
+                    }
+                }
+                _ => None,
+            };
+
+            if let Some(app_name) = mac_app_name {
+                if Path::new(&format!("/Applications/{}.app", app_name)).exists()
+                    || Path::new(&format!("/System/Applications/{}.app", app_name)).exists()
+                {
+                    Command::new("open")
+                        .args(["-a", app_name, target_url])
+                        .spawn()
+                        .map_err(|e| format!("Failed to launch {} on macOS: {}", app_name, e))?;
+                    return Ok(());
+                }
+            }
+        }
+        return open_os_target(target_url);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        if browser_id != "system" {
+            if let Some(exe) = resolve_browser_executable(browser_id) {
+                let mut cmd = Command::new(&exe);
+                if browser_id == "firefox" {
+                    cmd.args(["-new-window", target_url]);
+                } else {
+                    cmd.args(["--start-fullscreen", target_url]);
+                }
+                cmd.spawn()
                     .map_err(|e| format!("Failed to launch browser {}: {}", exe.display(), e))?;
                 return Ok(());
             }
-            let mut cmd = Command::new(&exe);
-            if browser_id == "firefox" {
-                cmd.args(["-new-window", target_url]);
-            } else {
-                cmd.args(["--start-fullscreen", target_url]);
-            }
-            cmd.spawn()
-                .map_err(|e| format!("Failed to launch browser {}: {}", exe.display(), e))?;
-            return Ok(());
         }
-    }
 
-    open_os_target(target_url)
+        open_os_target(target_url)
+    }
 }
 
 /// Launches desktop / Store apps, protocol URIs (steam://), Discord, or fullscreen web apps across Windows & macOS
@@ -271,6 +301,13 @@ pub fn launch_windows_app(
             #[cfg(target_os = "macos")]
             {
                 let _ = aumid;
+                if let Some(path) = executable_path.filter(|p| p.ends_with(".app")) {
+                    if Path::new(path).exists() {
+                        if Command::new("open").args(["-a", path]).spawn().is_ok() {
+                            return Ok(());
+                        }
+                    }
+                }
                 // Attempt native macOS app match for common streaming/media services before web fallback
                 if let Some(target_uri) = uri {
                     let lower = target_uri.to_lowercase();
@@ -303,19 +340,26 @@ pub fn launch_windows_app(
         }
         "web-app" => {
             let target = uri.unwrap_or("https://www.youtube.com/tv");
-            if preferred_browser != "system"
-                && preferred_browser != "firefox"
-                && preferred_browser != "safari"
+            #[cfg(target_os = "macos")]
             {
-                if let Some(exe) = resolve_browser_executable(preferred_browser) {
-                    Command::new(&exe)
-                        .args([&format!("--app={}", target), "--start-fullscreen"])
-                        .spawn()
-                        .map_err(|e| format!("Failed to launch web app {}: {}", target, e))?;
-                    return Ok(());
-                }
+                return launch_web_browser(preferred_browser, target);
             }
-            launch_web_browser(preferred_browser, target)
+            #[cfg(not(target_os = "macos"))]
+            {
+                if preferred_browser != "system"
+                    && preferred_browser != "firefox"
+                    && preferred_browser != "safari"
+                {
+                    if let Some(exe) = resolve_browser_executable(preferred_browser) {
+                        Command::new(&exe)
+                            .args([&format!("--app={}", target), "--start-fullscreen"])
+                            .spawn()
+                            .map_err(|e| format!("Failed to launch web app {}: {}", target, e))?;
+                        return Ok(());
+                    }
+                }
+                launch_web_browser(preferred_browser, target)
+            }
         }
         "uri" => {
             let target = uri.ok_or("Missing URI for protocol app launch.")?;
@@ -366,18 +410,40 @@ pub fn launch_windows_app(
             launch_web_browser(preferred_browser, "https://discord.com/app")
         }
         _ => {
-            let path = executable_path.ok_or("Missing executable path.")?;
-            if cfg!(target_os = "macos") && path.ends_with(".app") {
-                Command::new("open")
-                    .args(["-a", path])
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch {}: {}", path, e))?;
-            } else {
+            let path = executable_path.unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            {
+                if !path.is_empty() && path.ends_with(".app") && Path::new(path).exists() {
+                    Command::new("open")
+                        .args(["-a", path])
+                        .spawn()
+                        .map_err(|e| format!("Failed to launch {}: {}", path, e))?;
+                    return Ok(());
+                }
+                if !path.is_empty() && Path::new(path).exists() {
+                    Command::new(path)
+                        .spawn()
+                        .map_err(|e| format!("Failed to spawn {}: {}", path, e))?;
+                    return Ok(());
+                }
+                if let Some(fallback_uri) = uri {
+                    return launch_web_browser(preferred_browser, fallback_uri);
+                }
+                return Err(format!("Application not found at {}.", path));
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if path.is_empty() {
+                    if let Some(fallback_uri) = uri {
+                        return launch_web_browser(preferred_browser, fallback_uri);
+                    }
+                    return Err("Missing executable path.".into());
+                }
                 Command::new(path)
                     .spawn()
                     .map_err(|e| format!("Failed to spawn {}: {}", path, e))?;
+                Ok(())
             }
-            Ok(())
         }
     }
 }
@@ -452,6 +518,17 @@ pub fn open_local_media_file(file_path: &str) -> Result<(), String> {
     open_os_target(file_path)
 }
 
+#[cfg(target_os = "macos")]
+fn find_homebrew_bin() -> Option<PathBuf> {
+    for candidate in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+        let p = PathBuf::from(candidate);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    Some(PathBuf::from("brew"))
+}
+
 /// Installs selected services via winget on Windows or Homebrew Cask on macOS
 pub fn install_store_apps(package_ids: &[String]) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -475,17 +552,30 @@ pub fn install_store_apps(package_ids: &[String]) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
+        let brew_bin = find_homebrew_bin().unwrap_or_else(|| PathBuf::from("brew"));
         for pkg_id in package_ids {
-            let cask = match pkg_id.trim() {
-                "Discord.Discord" => Some("discord"),
-                "Spotify.Spotify" | "9NCBCSZSJRSB" => Some("spotify"),
-                "Plex.Plex" => Some("plex"),
-                "Valve.Steam" => Some("steam"),
-                "VideoLAN.VLC" => Some("vlc"),
+            let trimmed = pkg_id.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cask = match trimmed {
+                "Discord.Discord" | "discord" => Some("discord"),
+                "Spotify.Spotify" | "9NCBCSZSJRSB" | "spotify" => Some("spotify"),
+                "Plex.Plex" | "Plex.PlexHTPC" | "plex" => Some("plex"),
+                "plex-htpc" => Some("plex-htpc"),
+                "Valve.Steam" | "steam" => Some("steam"),
+                "VideoLAN.VLC" | "vlc" => Some("vlc"),
+                "iina" => Some("iina"),
+                "Jellyfin.JellyfinMediaPlayer" | "jellyfin-media-player" => Some("jellyfin-media-player"),
+                "kodi" | "9NBLGGH4T892" => Some("kodi"),
+                "Stremio.Stremio" | "stremio" => Some("stremio"),
+                "tidal" => Some("tidal"),
+                "qobuz" => Some("qobuz"),
+                other if !other.contains('.') && !other.contains(' ') => Some(other),
                 _ => None,
             };
             if let Some(cask_name) = cask {
-                let _ = Command::new("brew")
+                let _ = Command::new(&brew_bin)
                     .args(["install", "--cask", cask_name])
                     .spawn();
             }

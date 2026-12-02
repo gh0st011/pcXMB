@@ -145,6 +145,8 @@ pub struct AppSettings {
     pub performance_overlay_enabled: bool,
     #[serde(default = "default_perf_mode")]
     pub performance_overlay_mode: String,
+    #[serde(default)]
+    pub demo_mode: bool,
 }
 
 fn default_true() -> bool {

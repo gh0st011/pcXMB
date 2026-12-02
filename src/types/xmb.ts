@@ -57,6 +57,7 @@ export interface MediaAppEntry {
   executablePath?: string;
   wingetId?: string;
   storeProductId?: string;
+  brewCask?: string;
   accentColor: string;
   shortBadge: string;
   iconKey: string;
@@ -74,6 +75,7 @@ export interface SystemInstalledApp {
   executablePath?: string;
   wingetId?: string;
   storeProductId?: string;
+  brewCask?: string;
   accentColor: string;
   shortBadge: string;
   iconKey: string;
@@ -286,6 +288,7 @@ export interface AppSettings {
   displayOutputMode: DisplayOutputMode;
   performanceOverlayEnabled: boolean;
   performanceOverlayMode: PerformanceOverlayMode;
+  demoMode: boolean;
 }
 
 export interface SuspendedTarget {
