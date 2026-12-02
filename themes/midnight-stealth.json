@@ -1,0 +1,21 @@
+{
+  "id": "midnight-stealth",
+  "name": "Midnight Stealth",
+  "description": "Obsidian carbon canvas with smoked platinum silk ribbons and restrained charcoal contrast.",
+  "waveColors": {
+    "bgDeep": "#050609",
+    "bgMid": "#11151E",
+    "bgHorizon": "#222A38",
+    "ribbonPrimary": "#94A3B8",
+    "ribbonSecondary": "#E2E8F0",
+    "sparkleTint": "#CBD5E1"
+  },
+  "ribbonSpeed": 0.82,
+  "sparkleDensity": 0.65,
+  "backgroundMediaUrl": "",
+  "fontFamily": "Plus Jakarta Sans",
+  "soundProfile": "stealth",
+  "iconTint": "#F1F5F9",
+  "accentColor": "#CBD5E1",
+  "panelBg": "rgba(9, 11, 16, 0.88)"
+}

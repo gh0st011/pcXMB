@@ -1,0 +1,66 @@
+name: Build Desktop Installers (Windows & macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-tauri:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+            label: Windows (x64 .exe / .msi)
+          - platform: macos-latest
+            args: '--target aarch64-apple-darwin'
+            label: macOS Apple Silicon (.dmg / .app)
+          - platform: macos-latest
+            args: '--target x86_64-apple-darwin'
+            label: macOS Intel (.dmg / .app)
+
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Tauri CLI
+        run: npm install --no-save @tauri-apps/cli@^2
+
+      - name: Build pcXMB native bundle
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: pcxmb-v__VERSION__
+          releaseName: 'pcXMB v__VERSION__'
+          releaseBody: 'Cross-platform Windows (.exe / .msi) and macOS (.dmg / .app) builds of pcXMB.'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

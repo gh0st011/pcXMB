@@ -1,0 +1,21 @@
+{
+  "id": "ps3-classic-blue",
+  "name": "PS3 Classic Blue",
+  "description": "Signature deep sapphire horizon with luminous translucent silk ribbons and subtle drifting sparkles.",
+  "waveColors": {
+    "bgDeep": "#030D24",
+    "bgMid": "#0B357A",
+    "bgHorizon": "#1B5FB8",
+    "ribbonPrimary": "#89C9FF",
+    "ribbonSecondary": "#E2F2FF",
+    "sparkleTint": "#D8EEFF"
+  },
+  "ribbonSpeed": 1.0,
+  "sparkleDensity": 1.0,
+  "backgroundMediaUrl": "",
+  "fontFamily": "Plus Jakarta Sans",
+  "soundProfile": "classic",
+  "iconTint": "#FFFFFF",
+  "accentColor": "#7CC4FF",
+  "panelBg": "rgba(5, 16, 40, 0.82)"
+}

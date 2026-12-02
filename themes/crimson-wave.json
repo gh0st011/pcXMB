@@ -1,0 +1,21 @@
+{
+  "id": "crimson-wave",
+  "name": "Crimson Wave",
+  "description": "Deep oxblood twilight with ruby-rose translucent waves and warm drifting ember sparkles.",
+  "waveColors": {
+    "bgDeep": "#140307",
+    "bgMid": "#450B18",
+    "bgHorizon": "#7A162D",
+    "ribbonPrimary": "#FB7185",
+    "ribbonSecondary": "#FFE4E6",
+    "sparkleTint": "#FECDD3"
+  },
+  "ribbonSpeed": 1.12,
+  "sparkleDensity": 0.9,
+  "backgroundMediaUrl": "",
+  "fontFamily": "Plus Jakarta Sans",
+  "soundProfile": "crimson",
+  "iconTint": "#FFF1F2",
+  "accentColor": "#FB7185",
+  "panelBg": "rgba(24, 5, 10, 0.85)"
+}

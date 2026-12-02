@@ -1,0 +1,6 @@
+{
+  "name": "pcXMB",
+  "description": "A lightweight Windows gaming console shell faithfully modeled after the PlayStation 3 XrossMediaBar (XMB), featuring a WebGL2 silk-ribbon wave shader, full Gamepad and Keyboard navigation, Steam/Epic/Emulator library management, SteamGridDB metadata scraping, custom JSON themes, and a Tauri v2 Rust backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

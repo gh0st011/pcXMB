@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "pcXMB",
+  "version": "1.0.0",
+  "identifier": "com.pcxmb.console",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "pcXMB",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 540,
+        "fullscreen": true,
+        "decorations": false,
+        "resizable": true,
+        "center": true,
+        "backgroundColor": "#030D24"
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/pcXMB/**", "$RESOURCE/themes/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": ["../themes/*.json"],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}
