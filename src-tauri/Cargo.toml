@@ -1,6 +1,6 @@
 [package]
 name = "pcxmb"
-version = "1.0.1"
+version = "1.0.2"
 description = "pcXMB — Lightweight cross-platform gaming console shell for Windows & macOS modeled after the PlayStation 3 XMB"
 authors = ["pcXMB"]
 edition = "2021"

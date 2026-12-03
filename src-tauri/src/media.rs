@@ -1,7 +1,15 @@
 use crate::models::{BrowserOption, LocalMediaFile};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 use walkdir::WalkDir;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[cfg(target_os = "windows")]
 fn expand_windows_path(raw: &str) -> PathBuf {
@@ -13,11 +21,218 @@ fn expand_windows_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+#[cfg(target_os = "macos")]
+fn sanitize_applescript_str(input: &str) -> String {
+    input.replace('\\', "").replace('"', "")
+}
+
+/// Best-effort background helper that promotes newly spawned apps/windows into native fullscreen
+/// on both macOS and Windows so the user never sees floating desktop windows or wallpaper.
+pub fn promote_app_fullscreen(
+    app_hint: Option<String>,
+    pid_hint: Option<u32>,
+    allow_fullscreen_hotkey: bool,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (pid_hint, allow_fullscreen_hotkey);
+        std::thread::spawn(move || {
+            let safe_name = app_hint
+                .as_deref()
+                .map(sanitize_applescript_str)
+                .filter(|s| !s.is_empty());
+
+            // Wait for the spawned app window to appear, retrying briefly for slower Electron/media apps
+            let delays_ms = [550u64, 650, 800, 900, 1000];
+            for delay in delays_ms {
+                std::thread::sleep(Duration::from_millis(delay));
+
+                let script = if let Some(ref name) = safe_name {
+                    format!(
+                        r#"
+                        tell application "System Events"
+                            if exists (application process "{name}") then
+                                set targetProc to application process "{name}"
+                                set frontmost of targetProc to true
+                                if (count of windows of targetProc) > 0 then
+                                    set w to front window of targetProc
+                                    try
+                                        if value of attribute "AXFullScreen" of w is false then
+                                            set value of attribute "AXFullScreen" of w to true
+                                        end if
+                                        return "DONE"
+                                    on error
+                                        try
+                                            keystroke "f" using {{control down, command down}}
+                                            return "DONE"
+                                        end try
+                                    end try
+                                end if
+                            end if
+                        end tell
+                        return "WAIT"
+                        "#
+                    )
+                } else {
+                    r#"
+                    tell application "System Events"
+                        set targetProc to first application process whose frontmost is true
+                        set procName to name of targetProc
+                        if procName is not "pcXMB" and procName is not "pcxmb" then
+                            if (count of windows of targetProc) > 0 then
+                                set w to front window of targetProc
+                                try
+                                    if value of attribute "AXFullScreen" of w is false then
+                                        set value of attribute "AXFullScreen" of w to true
+                                    end if
+                                    return "DONE"
+                                on error
+                                    try
+                                        keystroke "f" using {control down, command down}
+                                        return "DONE"
+                                    end try
+                                end try
+                            end if
+                        end if
+                    end tell
+                    return "WAIT"
+                    "#
+                    .to_string()
+                };
+
+                if let Ok(output) = Command::new("osascript").args(["-e", &script]).output() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    if stdout.trim() == "DONE" {
+                        return;
+                    }
+                }
+            }
+
+            // Fallback for scriptable apps like Safari if Accessibility permissions are not yet granted
+            if let Some(ref name) = safe_name {
+                if name == "Safari" {
+                    let bounds_script = r#"
+                        tell application "Finder" to set deskBounds to bounds of window of desktop
+                        tell application "Safari"
+                            activate
+                            if (count of windows) > 0 then
+                                set bounds of front window to deskBounds
+                            end if
+                        end tell
+                    "#;
+                    let _ = Command::new("osascript").args(["-e", bounds_script]).output();
+                }
+            }
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app_hint;
+        std::thread::spawn(move || {
+            let pid_val = pid_hint.unwrap_or(0);
+            let hotkey_flag = if allow_fullscreen_hotkey { "$true" } else { "$false" };
+
+            let ps_script = format!(
+                r#"
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinFs {{
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    public struct RECT {{ public int Left; public int Top; public int Right; public int Bottom; }}
+}}
+"@
+$targetPid = {pid_val}
+$allowHotkey = {hotkey_flag}
+for ($i = 0; $i -lt 6; $i++) {{
+    Start-Sleep -Milliseconds 600
+    $hwnd = [IntPtr]::Zero
+    if ($targetPid -gt 0) {{
+        $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+        if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {{
+            $hwnd = $p.MainWindowHandle
+        }}
+    }}
+    if ($hwnd -eq [IntPtr]::Zero) {{
+        $fg = [WinFs]::GetForegroundWindow()
+        if ($fg -ne [IntPtr]::Zero) {{
+            [uint32]$fgPid = 0
+            [void][WinFs]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+            $fgProc = Get-Process -Id $fgPid -ErrorAction SilentlyContinue
+            if ($fgProc -and $fgProc.ProcessName -notmatch '^pcxmb$') {{
+                $hwnd = $fg
+            }}
+        }}
+    }}
+    if ($hwnd -ne [IntPtr]::Zero) {{
+        [void][WinFs]::ShowWindow($hwnd, 3)
+        [void][WinFs]::SetForegroundWindow($hwnd)
+        if ($allowHotkey) {{
+            $rect = New-Object WinFs+RECT
+            [void][WinFs]::GetWindowRect($hwnd, [ref]$rect)
+            $sw = [WinFs]::GetSystemMetrics(0)
+            $sh = [WinFs]::GetSystemMetrics(1)
+            $w = $rect.Right - $rect.Left
+            $h = $rect.Bottom - $rect.Top
+            if ($w -lt $sw -or $h -lt $sh) {{
+                [uint32]$wpid = 0
+                [void][WinFs]::GetWindowThreadProcessId($hwnd, [ref]$wpid)
+                $wproc = Get-Process -Id $wpid -ErrorAction SilentlyContinue
+                if ($wproc -and $wproc.ProcessName -eq 'ApplicationFrameHost') {{
+                    # Win + Shift + Enter toggles native fullscreen for UWP / Microsoft Store apps
+                    [WinFs]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+                    [WinFs]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)
+                    [WinFs]::keybd_event(0x0D, 0, 0, [UIntPtr]::Zero)
+                    Start-Sleep -Milliseconds 40
+                    [WinFs]::keybd_event(0x0D, 0, 2, [UIntPtr]::Zero)
+                    [WinFs]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
+                    [WinFs]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+                }} elseif ($wproc -and $wproc.ProcessName -match 'firefox|vlc|mpv|wmplayer') {{
+                    [WinFs]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)
+                    Start-Sleep -Milliseconds 40
+                    [WinFs]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
+                }}
+            }}
+        }}
+        break
+    }}
+}}
+"#
+            );
+
+            let _ = Command::new("powershell")
+                .args([
+                    "-WindowStyle",
+                    "Hidden",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &ps_script,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (app_hint, pid_hint, allow_fullscreen_hotkey);
+    }
+}
+
 fn open_os_target(target: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
             .args(["/C", "start", "", target])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed to open {}: {}", target, e))?;
         Ok(())
@@ -219,8 +434,8 @@ pub fn detect_installed_browsers() -> Vec<BrowserOption> {
     list
 }
 
-/// Launches the chosen default web browser (optionally opening a target URL)
-pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
+/// Launches the chosen default web browser in fullscreen mode (optionally as a chromeless TV web app)
+fn launch_browser_fullscreen(browser_id: &str, url: &str, app_mode: bool) -> Result<(), String> {
     let target_url = if url.trim().is_empty() {
         "https://www.google.com"
     } else {
@@ -246,6 +461,42 @@ pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
                 _ => None,
             };
 
+            let is_chromium = matches!(browser_id, "chrome" | "brave" | "edge" | "opera");
+
+            if is_chromium {
+                if let Some(exe) = resolve_browser_executable(browser_id) {
+                    let mut cmd = Command::new(&exe);
+                    if app_mode {
+                        cmd.args([
+                            &format!("--app={}", target_url),
+                            "--start-fullscreen",
+                            "--new-window",
+                        ]);
+                    } else {
+                        cmd.args(["--start-fullscreen", "--new-window", target_url]);
+                    }
+                    if cmd.spawn().is_ok() {
+                        promote_app_fullscreen(mac_app_name.map(|s| s.to_string()), None, true);
+                        return Ok(());
+                    }
+                }
+            }
+
+            if browser_id == "firefox" {
+                if let Some(exe) = resolve_browser_executable("firefox") {
+                    let mut cmd = Command::new(&exe);
+                    if app_mode {
+                        cmd.args(["--kiosk", target_url]);
+                    } else {
+                        cmd.args(["-new-window", target_url]);
+                    }
+                    if cmd.spawn().is_ok() {
+                        promote_app_fullscreen(Some("Firefox".to_string()), None, true);
+                        return Ok(());
+                    }
+                }
+            }
+
             if let Some(app_name) = mac_app_name {
                 if Path::new(&format!("/Applications/{}.app", app_name)).exists()
                     || Path::new(&format!("/System/Applications/{}.app", app_name)).exists()
@@ -254,11 +505,15 @@ pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
                         .args(["-a", app_name, target_url])
                         .spawn()
                         .map_err(|e| format!("Failed to launch {} on macOS: {}", app_name, e))?;
+                    promote_app_fullscreen(Some(app_name.to_string()), None, true);
                     return Ok(());
                 }
             }
         }
-        return open_os_target(target_url);
+
+        open_os_target(target_url)?;
+        promote_app_fullscreen(None, None, true);
+        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -267,21 +522,49 @@ pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
             if let Some(exe) = resolve_browser_executable(browser_id) {
                 let mut cmd = Command::new(&exe);
                 if browser_id == "firefox" {
-                    cmd.args(["-new-window", target_url]);
+                    if app_mode {
+                        cmd.args(["--kiosk", target_url]);
+                    } else {
+                        cmd.args(["-new-window", target_url]);
+                    }
+                } else if app_mode {
+                    cmd.args([
+                        &format!("--app={}", target_url),
+                        "--start-fullscreen",
+                        "--new-window",
+                    ]);
                 } else {
-                    cmd.args(["--start-fullscreen", target_url]);
+                    cmd.args(["--start-fullscreen", "--new-window", target_url]);
                 }
-                cmd.spawn()
+                let child = cmd
+                    .spawn()
                     .map_err(|e| format!("Failed to launch browser {}: {}", exe.display(), e))?;
+                promote_app_fullscreen(None, Some(child.id()), true);
                 return Ok(());
             }
         }
 
-        open_os_target(target_url)
+        open_os_target(target_url)?;
+        promote_app_fullscreen(None, None, true);
+        Ok(())
     }
 }
 
+/// Launches the chosen default web browser in fullscreen (optionally opening a target URL)
+pub fn launch_web_browser(browser_id: &str, url: &str) -> Result<(), String> {
+    launch_browser_fullscreen(browser_id, url, false)
+}
+
+#[cfg(target_os = "macos")]
+fn mac_app_name_from_path(path: &str) -> Option<String> {
+    Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
 /// Launches desktop / Store apps, protocol URIs (steam://), Discord, or fullscreen web apps across Windows & macOS
+/// and promotes every spawned window into fullscreen mode.
 pub fn launch_windows_app(
     launch_method: &str,
     aumid: Option<&str>,
@@ -295,6 +578,7 @@ pub fn launch_windows_app(
             if let Some(app_id) = aumid {
                 let shell_target = format!("shell:AppsFolder\\{}", app_id);
                 if Command::new("explorer.exe").arg(&shell_target).spawn().is_ok() {
+                    promote_app_fullscreen(None, None, true);
                     return Ok(());
                 }
             }
@@ -304,11 +588,11 @@ pub fn launch_windows_app(
                 if let Some(path) = executable_path.filter(|p| p.ends_with(".app")) {
                     if Path::new(path).exists() {
                         if Command::new("open").args(["-a", path]).spawn().is_ok() {
+                            promote_app_fullscreen(mac_app_name_from_path(path), None, true);
                             return Ok(());
                         }
                     }
                 }
-                // Attempt native macOS app match for common streaming/media services before web fallback
                 if let Some(target_uri) = uri {
                     let lower = target_uri.to_lowercase();
                     let mac_app = if lower.contains("spotify") {
@@ -327,6 +611,7 @@ pub fn launch_windows_app(
                             || Path::new(&format!("/System/Applications/{}.app", app_name)).exists()
                         {
                             if Command::new("open").args(["-a", app_name]).spawn().is_ok() {
+                                promote_app_fullscreen(Some(app_name.to_string()), None, true);
                                 return Ok(());
                             }
                         }
@@ -334,36 +619,25 @@ pub fn launch_windows_app(
                 }
             }
             if let Some(fallback_uri) = uri {
-                return launch_web_browser(preferred_browser, fallback_uri);
+                return launch_browser_fullscreen(preferred_browser, fallback_uri, true);
             }
             Err("Unable to launch app and no fallback URI provided.".into())
         }
         "web-app" => {
             let target = uri.unwrap_or("https://www.youtube.com/tv");
-            #[cfg(target_os = "macos")]
-            {
-                return launch_web_browser(preferred_browser, target);
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                if preferred_browser != "system"
-                    && preferred_browser != "firefox"
-                    && preferred_browser != "safari"
-                {
-                    if let Some(exe) = resolve_browser_executable(preferred_browser) {
-                        Command::new(&exe)
-                            .args([&format!("--app={}", target), "--start-fullscreen"])
-                            .spawn()
-                            .map_err(|e| format!("Failed to launch web app {}: {}", target, e))?;
-                        return Ok(());
-                    }
-                }
-                launch_web_browser(preferred_browser, target)
-            }
+            launch_browser_fullscreen(preferred_browser, target, true)
         }
         "uri" => {
             let target = uri.ok_or("Missing URI for protocol app launch.")?;
-            open_os_target(target)
+            // Open Steam storefront directly in console fullscreen Big Picture Mode when possible
+            let effective_target = if target == "steam://" || target == "steam://open/main" {
+                "steam://open/bigpicture"
+            } else {
+                target
+            };
+            open_os_target(effective_target)?;
+            promote_app_fullscreen(None, None, true);
+            Ok(())
         }
         "discord" => {
             #[cfg(target_os = "windows")]
@@ -388,6 +662,7 @@ pub fn launch_windows_app(
                             .spawn()
                             .is_ok()
                         {
+                            promote_app_fullscreen(None, None, false);
                             return Ok(());
                         }
                     }
@@ -398,6 +673,7 @@ pub fn launch_windows_app(
                 for app_name in ["Discord", "Discord PTB", "Discord Canary"] {
                     if Path::new(&format!("/Applications/{}.app", app_name)).exists() {
                         if Command::new("open").args(["-a", app_name]).spawn().is_ok() {
+                            promote_app_fullscreen(Some(app_name.to_string()), None, true);
                             return Ok(());
                         }
                     }
@@ -405,29 +681,40 @@ pub fn launch_windows_app(
             }
             let target = uri.unwrap_or("discord://-/channels/@me");
             if open_os_target(target).is_ok() {
+                promote_app_fullscreen(Some("Discord".to_string()), None, false);
                 return Ok(());
             }
-            launch_web_browser(preferred_browser, "https://discord.com/app")
+            launch_browser_fullscreen(preferred_browser, "https://discord.com/app", true)
         }
         _ => {
             let path = executable_path.unwrap_or_default();
             #[cfg(target_os = "macos")]
             {
                 if !path.is_empty() && path.ends_with(".app") && Path::new(path).exists() {
-                    Command::new("open")
-                        .args(["-a", path])
-                        .spawn()
+                    let lower = path.to_lowercase();
+                    let mut cmd = Command::new("open");
+                    cmd.args(["-a", path]);
+                    if lower.contains("vlc.app") || lower.contains("iina.app") {
+                        cmd.args(["--args", "--fullscreen"]);
+                    }
+                    cmd.spawn()
                         .map_err(|e| format!("Failed to launch {}: {}", path, e))?;
+                    promote_app_fullscreen(mac_app_name_from_path(path), None, true);
                     return Ok(());
                 }
                 if !path.is_empty() && Path::new(path).exists() {
-                    Command::new(path)
-                        .spawn()
+                    let mut cmd = Command::new(path);
+                    let lower = path.to_lowercase();
+                    if lower.contains("vlc") || lower.contains("iina") {
+                        cmd.arg("--fullscreen");
+                    }
+                    cmd.spawn()
                         .map_err(|e| format!("Failed to spawn {}: {}", path, e))?;
+                    promote_app_fullscreen(None, None, true);
                     return Ok(());
                 }
                 if let Some(fallback_uri) = uri {
-                    return launch_web_browser(preferred_browser, fallback_uri);
+                    return launch_browser_fullscreen(preferred_browser, fallback_uri, true);
                 }
                 return Err(format!("Application not found at {}.", path));
             }
@@ -435,13 +722,19 @@ pub fn launch_windows_app(
             {
                 if path.is_empty() {
                     if let Some(fallback_uri) = uri {
-                        return launch_web_browser(preferred_browser, fallback_uri);
+                        return launch_browser_fullscreen(preferred_browser, fallback_uri, true);
                     }
                     return Err("Missing executable path.".into());
                 }
-                Command::new(path)
+                let lower = path.to_lowercase();
+                let mut cmd = Command::new(path);
+                if lower.contains("vlc.exe") {
+                    cmd.arg("--fullscreen");
+                }
+                let child = cmd
                     .spawn()
                     .map_err(|e| format!("Failed to spawn {}: {}", path, e))?;
+                promote_app_fullscreen(None, Some(child.id()), true);
                 Ok(())
             }
         }
@@ -513,9 +806,11 @@ pub fn scan_local_media(kind: &str, folder_path: &str) -> Vec<LocalMediaFile> {
     files
 }
 
-/// Opens a local video or music file with the default OS media player
+/// Opens a local video or music file with the default OS media player and promotes it to fullscreen
 pub fn open_local_media_file(file_path: &str) -> Result<(), String> {
-    open_os_target(file_path)
+    open_os_target(file_path)?;
+    promote_app_fullscreen(None, None, true);
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -566,7 +861,9 @@ pub fn install_store_apps(package_ids: &[String]) -> Result<(), String> {
                 "Valve.Steam" | "steam" => Some("steam"),
                 "VideoLAN.VLC" | "vlc" => Some("vlc"),
                 "iina" => Some("iina"),
-                "Jellyfin.JellyfinMediaPlayer" | "jellyfin-media-player" => Some("jellyfin-media-player"),
+                "Jellyfin.JellyfinMediaPlayer" | "jellyfin-media-player" => {
+                    Some("jellyfin-media-player")
+                }
                 "kodi" | "9NBLGGH4T892" => Some("kodi"),
                 "Stremio.Stremio" | "stremio" => Some("stremio"),
                 "tidal" => Some("tidal"),

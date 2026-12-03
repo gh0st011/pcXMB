@@ -90,10 +90,6 @@ pub fn launch_and_monitor(
                 elapsed_seconds: 0,
             },
         );
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.minimize();
-            let _ = window.hide();
-        }
     }
 
     let target_image_name = Path::new(&executable_path)
@@ -139,15 +135,26 @@ pub fn launch_and_monitor(
     } else if emulator_backend.as_deref() == Some("dolphin") {
         let (bin, _) = resolve_emulator_paths("dolphin", None);
         let child = Command::new(&bin)
-            .args(["-b", "-e", &executable_path])
+            .args([
+                "-b",
+                "-C",
+                "Dolphin.Display.Fullscreen=True",
+                "-e",
+                &executable_path,
+            ])
             .args(&parsed_args)
             .spawn()
             .map_err(|e| format!("Failed to launch Dolphin: {}", e))?;
         Some(child.id())
     } else if let Some(uri) = launch_uri.filter(|u| !u.trim().is_empty()) {
         open_system_uri(&uri)?;
+        crate::media::promote_app_fullscreen(None, None, false);
         None
     } else if cfg!(target_os = "macos") && executable_path.ends_with(".app") {
+        let app_stem = Path::new(&executable_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string());
         let mut cmd = Command::new("open");
         cmd.args(["-W", &executable_path]);
         if !parsed_args.is_empty() {
@@ -156,6 +163,7 @@ pub fn launch_and_monitor(
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to launch macOS app {}: {}", executable_path, e))?;
+        crate::media::promote_app_fullscreen(app_stem, None, false);
         Some(child.id())
     } else {
         let mut cmd = Command::new(&executable_path);
@@ -168,7 +176,9 @@ pub fn launch_and_monitor(
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn {}: {}", executable_path, e))?;
-        Some(child.id())
+        let pid = child.id();
+        crate::media::promote_app_fullscreen(None, Some(pid), false);
+        Some(pid)
     };
 
     // Background process monitor with third-party DRM child process handoff tracking
@@ -213,6 +223,15 @@ pub fn launch_and_monitor(
             }
         }
 
+        // Hold the dark fullscreen curtain briefly while the target window opens so the OS desktop never flashes
+        if auto_suspend {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.minimize();
+                let _ = window.hide();
+            }
+        }
+
         if let Some(mut pid) = tracked_pid {
             loop {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -235,6 +254,7 @@ pub fn launch_and_monitor(
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
+                let _ = window.set_fullscreen(true);
                 let _ = window.set_focus();
             }
         }
