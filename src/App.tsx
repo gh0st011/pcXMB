@@ -1634,7 +1634,7 @@ export default function App() {
                   ? 'Checking GitHub Releases (gh0st011/pcXMB)…'
                   : availableUpdate?.available && availableUpdate.latestVersion
                     ? `New release ready (current v${availableUpdate.currentVersion}) · Select to update & relaunch`
-                    : 'Signed in-app updater · Current version v1.0.3',
+                    : 'Signed in-app updater · Current version v1.0.5',
             valueLabel:
               updateStatus === 'checking'
                 ? 'Checking…'
@@ -1644,7 +1644,7 @@ export default function App() {
                     ? `v${availableUpdate.latestVersion}`
                     : updateStatus === 'upToDate'
                       ? 'Up to date'
-                      : 'v1.0.3',
+                      : 'v1.0.5',
             icon: () => (
               <RefreshCw
                 className={`h-7 w-7 text-sky-300 ${
@@ -1658,7 +1658,7 @@ export default function App() {
               if (!isTauriRuntime()) {
                 showToast(
                   'Desktop Updater Ready',
-                  'Signed auto-updates run inside the native Windows & macOS executables (v1.0.3).'
+                  'Signed auto-updates run inside the native Windows & macOS executables (v1.0.5).'
                 );
                 return;
               }

@@ -67,6 +67,29 @@ export const BUILTIN_THEMES: ThemeConfig[] = [
     accentColor: '#FB7185',
     panelBg: 'rgba(24, 5, 10, 0.85)',
   },
+  {
+    id: 'galactic-hyperspace',
+    name: 'Galactic Hyperspace',
+    description:
+      'Star Wars–inspired hyperspace jump & lightspeed starfield warp tunnel with kyber-cyan streaks and crawl-gold accents.',
+    backgroundEffect: 'hyperspace',
+    waveColors: {
+      bgDeep: '#020308',
+      bgMid: '#07142C',
+      bgHorizon: '#123A78',
+      ribbonPrimary: '#38BDF8',
+      ribbonSecondary: '#FFE81F',
+      sparkleTint: '#E0F2FE',
+    },
+    ribbonSpeed: 1.0,
+    sparkleDensity: 1.35,
+    backgroundMediaUrl: '',
+    fontFamily: 'Plus Jakarta Sans',
+    soundProfile: 'stealth',
+    iconTint: '#FEF9C3',
+    accentColor: '#FFE81F',
+    panelBg: 'rgba(4, 7, 16, 0.88)',
+  },
 ];
 
 export function validateThemeJson(raw: string): { theme?: ThemeConfig; error?: string } {
@@ -93,6 +116,7 @@ export function validateThemeJson(raw: string): { theme?: ThemeConfig; error?: s
         ribbonSecondary: parsed.waveColors.ribbonSecondary || base.waveColors.ribbonSecondary,
         sparkleTint: parsed.waveColors.sparkleTint || base.waveColors.sparkleTint,
       },
+      backgroundEffect: parsed.backgroundEffect === 'hyperspace' ? 'hyperspace' : 'waves',
       ribbonSpeed: typeof parsed.ribbonSpeed === 'number' ? parsed.ribbonSpeed : 1.0,
       sparkleDensity: typeof parsed.sparkleDensity === 'number' ? parsed.sparkleDensity : 0.85,
       backgroundMediaUrl: parsed.backgroundMediaUrl || '',

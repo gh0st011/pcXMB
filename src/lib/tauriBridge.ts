@@ -512,7 +512,7 @@ export const desktopBridge = {
     }
     return {
       available: false,
-      currentVersion: '1.0.3',
+      currentVersion: '1.0.5',
       latestVersion: null,
       releaseNotes: null,
       publishedAt: null,

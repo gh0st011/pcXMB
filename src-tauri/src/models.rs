@@ -99,6 +99,8 @@ pub struct ThemeConfig {
     pub author: Option<String>,
     pub version: Option<String>,
     pub wave_colors: ThemeWaveColors,
+    #[serde(default)]
+    pub background_effect: Option<String>,
     pub ribbon_speed: f32,
     pub sparkle_density: f32,
     pub background_media_url: Option<String>,

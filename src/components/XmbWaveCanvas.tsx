@@ -154,6 +154,161 @@ void main() {
 }
 `;
 
+// Star Wars–inspired Hyperspace Jump & Lightspeed Starfield Tunnel shader
+const HYPERSPACE_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 outColor;
+
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_sparkleDensity;
+uniform vec3 u_bgDeep;
+uniform vec3 u_bgMid;
+uniform vec3 u_bgHorizon;
+uniform vec3 u_ribbonPrimary;
+uniform vec3 u_ribbonSecondary;
+uniform vec3 u_sparkleTint;
+
+float hash11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float periodicValueNoise(vec2 p, float xPeriod) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float x0 = mod(i.x, xPeriod);
+  float x1 = mod(i.x + 1.0, xPeriod);
+  float a = hash21(vec2(x0, i.y));
+  float b = hash21(vec2(x1, i.y));
+  float c = hash21(vec2(x0, i.y + 1.0));
+  float d = hash21(vec2(x1, i.y + 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Radial layer of accelerating hyperspace starlight streaks
+vec3 hyperspaceLayer(
+  float angleNorm,
+  float r,
+  float t,
+  float jumpFactor,
+  float sectors,
+  float speed,
+  float layerSeed,
+  float brightness
+) {
+  float sectorId = floor(angleNorm * sectors);
+  float sectorLocal = fract(angleNorm * sectors) - 0.5;
+
+  float rndA = hash11(sectorId * 1.37 + layerSeed * 19.13);
+  float rndB = hash11(sectorId * 4.71 + layerSeed * 53.79);
+  float rndC = hash11(sectorId * 9.19 + layerSeed * 97.31);
+
+  if (rndA < 0.24) return vec3(0.0);
+
+  float jitter = (rndB - 0.5) * 0.62;
+  float angDist = abs(sectorLocal - jitter);
+
+  // Keep streak thickness razor-sharp across the entire radius
+  float lineWidth = (0.044 + 0.026 * rndC) / max(r * 2.5 + 0.20, 0.20);
+  float coreMask = exp(-pow(angDist / max(lineWidth, 0.002), 2.0));
+  float haloMask = exp(-pow(angDist / max(lineWidth * 3.5, 0.006), 2.0)) * 0.38;
+
+  // Perspective radial acceleration from vanishing point outward
+  float starSpeed = speed * (0.62 + 0.78 * rndC);
+  float cycle = fract(t * starSpeed + rndB * 6.0);
+  float headR = 0.015 + pow(max(cycle, 0.0001), 2.15) * 1.48;
+
+  // Stars stretch smoothly from pinpoints into blazing lightspeed lines on jump
+  float baseLen = mix(0.016, 0.26 + 0.44 * rndC, jumpFactor);
+  float streakLen = baseLen * (0.28 + headR * 1.50);
+  float tailR = max(0.005, headR - streakLen);
+
+  float inRange = smoothstep(tailR - 0.022, tailR + streakLen * 0.35, r)
+                * smoothstep(headR + 0.018, headR - 0.008, r);
+  float headBoost = exp(-pow((r - headR) / max(0.015 + 0.024 * headR, 0.008), 2.0)) * 0.95;
+
+  // Avoid visual pinching at the exact center vanishing point
+  float centerFade = smoothstep(0.018, 0.13, r);
+
+  vec3 starCore = mix(vec3(0.96, 0.99, 1.0), u_sparkleTint, 0.25 * rndA);
+  vec3 starHalo = mix(u_ribbonPrimary, vec3(0.32, 0.66, 1.0), 0.55);
+
+  float intensity = (inRange + headBoost * inRange) * centerFade * brightness;
+  return (starCore * coreMask + starHalo * haloMask) * intensity;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+  // Subtle right-of-center vanishing point so the left-side XMB cross-bar stays clean & dramatic
+  vec2 center = vec2(0.56, 0.50);
+  vec2 p = (uv - center) * vec2(aspect, 1.0);
+
+  float r = length(p);
+  float angle = atan(p.y, p.x + 1e-6);
+  float angleNorm = (angle + 3.14159265) / 6.28318530;
+
+  float t = u_time;
+  // Dramatic initial 2.2s jump-to-lightspeed transition that settles into steady hyperspace cruise
+  float jumpFactor = smoothstep(0.0, 2.2, t);
+  float warpTime = t * mix(0.28, 0.68, jumpFactor);
+
+  // Deep space void base
+  vec3 color = mix(u_bgDeep, u_bgMid * 0.55, exp(-r * 1.45));
+
+  // Seamless 360-degree volumetric blue hyperspace tunnel clouds streaming radially outward
+  float logR = log(max(r, 0.02));
+  vec2 tunnelUvA = vec2(angleNorm * 14.0, logR * 2.2 - warpTime * 2.4);
+  vec2 tunnelUvB = vec2(angleNorm * 24.0 + 3.0, logR * 3.1 - warpTime * 3.6);
+  float cloudA = periodicValueNoise(tunnelUvA, 14.0);
+  float cloudB = periodicValueNoise(tunnelUvB, 24.0);
+  float tunnelClouds = pow(max(cloudA * 0.6 + cloudB * 0.4, 0.0001), 2.1);
+
+  float tunnelMask = smoothstep(0.04, 0.35, r) * smoothstep(1.35, 0.25, r);
+  color += mix(u_bgMid, u_bgHorizon, cloudB) * tunnelClouds * tunnelMask * (0.48 + 0.32 * jumpFactor);
+
+  // Subtle central hyperspace aperture glow
+  float coreGlow = exp(-pow(r / 0.24, 2.0));
+  color += u_ribbonPrimary * coreGlow * (0.16 + 0.14 * jumpFactor);
+
+  // 4 layered depth fields of rushing lightspeed star streaks
+  float densityScale = clamp(u_sparkleDensity, 0.4, 2.0);
+  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 76.0, 0.82, 1.0, 0.92 * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 128.0, 0.64, 2.0, 0.78 * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 196.0, 0.48, 3.0, 0.62 * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 268.0, 0.36, 4.0, 0.44 * densityScale);
+
+  // Subtle background deep-space starfield visible behind the warp streaks
+  vec2 starGrid = floor((uv - 0.5) * vec2(aspect, 1.0) * 62.0);
+  vec2 starLocal = fract((uv - 0.5) * vec2(aspect, 1.0) * 62.0) - 0.5;
+  float starRnd = hash21(starGrid + 17.3);
+  if (starRnd > 0.935) {
+    float sd = length(starLocal);
+    float twinkle = 0.55 + 0.45 * sin(t * (1.8 + starRnd * 4.0) + starRnd * 31.0);
+    float starDot = smoothstep(0.11, 0.0, sd) * twinkle * (1.0 - jumpFactor * 0.45);
+    color += u_sparkleTint * starDot * 0.55;
+  }
+
+  // Gentle vignette & soft left-edge contrast protection for crisp XMB text legibility
+  float vignette = smoothstep(1.48, 0.22, length((uv - center) * vec2(0.95, 1.0)));
+  color *= mix(0.55, 1.0, vignette);
+
+  outColor = vec4(color, 1.0);
+}
+`;
+
 export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [webglFallback, setWebglFallback] = useState(false);
@@ -199,9 +354,15 @@ export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
       return shader;
     };
 
+    const useHyperspaceShader =
+      theme.backgroundEffect === 'hyperspace' || theme.id === 'galactic-hyperspace';
+
     const initPipeline = () => {
       const vs = compileShader(gl.VERTEX_SHADER, VERTEX_SHADER);
-      const fs = compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+      const fs = compileShader(
+        gl.FRAGMENT_SHADER,
+        useHyperspaceShader ? HYPERSPACE_FRAGMENT_SHADER : FRAGMENT_SHADER
+      );
       if (!vs || !fs) {
         setWebglFallback(true);
         return false;
@@ -320,7 +481,7 @@ export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
       if (buffer) gl.deleteBuffer(buffer);
       if (program) gl.deleteProgram(program);
     };
-  }, [theme.id, isPaused]);
+  }, [theme.id, theme.backgroundEffect, isPaused]);
 
   const isVideoBg =
     Boolean(theme.backgroundMediaUrl) &&

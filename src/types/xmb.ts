@@ -233,6 +233,7 @@ export interface ThemeConfig {
   author?: string;
   version?: string;
   waveColors: ThemeWaveColors;
+  backgroundEffect?: 'waves' | 'hyperspace';
   ribbonSpeed: number;
   sparkleDensity: number;
   backgroundMediaUrl?: string;
