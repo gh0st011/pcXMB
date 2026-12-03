@@ -147,6 +147,8 @@ pub struct AppSettings {
     pub performance_overlay_mode: String,
     #[serde(default)]
     pub demo_mode: bool,
+    #[serde(default = "default_true")]
+    pub auto_update_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -189,4 +191,14 @@ pub struct ScrapeResult {
 pub struct GameSessionEvent {
     pub game_id: String,
     pub elapsed_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub release_notes: Option<String>,
+    pub published_at: Option<String>,
 }

@@ -102,6 +102,7 @@ import { desktopBridge, isTauriRuntime } from './lib/tauriBridge';
 import {
   ActiveOverlay,
   AppSettings,
+  AppUpdateInfo,
   AudioOutputDevice,
   BluetoothDevice,
   BrowserId,
@@ -338,6 +339,10 @@ export default function App() {
     settings.setupCompleted ? { type: 'none' } : { type: 'setupGuide' }
   );
   const [scraping, setScraping] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<
+    'idle' | 'checking' | 'available' | 'installing' | 'upToDate'
+  >('idle');
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [scanning, setScanning] = useState(false);
   const [previewGame, setPreviewGame] = useState<GameEntry | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -535,6 +540,39 @@ export default function App() {
         if (stats) setCacheStats(stats);
       })
       .catch(() => {});
+
+    // Automatic background update check & install on native desktop launch (if enabled)
+    if (isNativeDesktop && settings.autoUpdateEnabled !== false) {
+      const updateTimer = window.setTimeout(() => {
+        void desktopBridge
+          .checkForAppUpdate()
+          .then(async (info) => {
+            if (info.available) {
+              setAvailableUpdate(info);
+              setUpdateStatus('installing');
+              showToast(
+                `Updating pcXMB to v${info.latestVersion ?? 'latest'}`,
+                'Downloading verified release — pcXMB will relaunch automatically.',
+                'info'
+              );
+              try {
+                await desktopBridge.installAppUpdate();
+              } catch (err) {
+                setUpdateStatus('available');
+                const detail = err instanceof Error ? err.message : String(err);
+                showToast('Auto-update failed', detail, 'warning');
+              }
+            } else {
+              setUpdateStatus('upToDate');
+            }
+          })
+          .catch(() => {
+            // Silently ignore offline / network errors during background startup check
+          });
+      }, 3500);
+
+      return () => window.clearTimeout(updateTimer);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1565,6 +1603,108 @@ export default function App() {
               );
             },
           },
+          {
+            id: 'setting-auto-update',
+            title: 'Automatic Updates',
+            subtitle: 'Check GitHub Releases on launch and auto-install signed pcXMB updates',
+            valueLabel: settings.autoUpdateEnabled !== false ? 'On' : 'Off',
+            icon: () => <CloudDownload className="h-7 w-7 text-emerald-300" />,
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              const next = !(settings.autoUpdateEnabled !== false);
+              setSettings((s) => ({ ...s, autoUpdateEnabled: next }));
+              showToast(
+                `Automatic Updates ${next ? 'Enabled' : 'Disabled'}`,
+                next
+                  ? 'pcXMB will automatically update when a new signed release is published.'
+                  : 'You can still check for updates manually anytime below.'
+              );
+            },
+          },
+          {
+            id: 'setting-check-updates',
+            title:
+              availableUpdate?.available && availableUpdate.latestVersion
+                ? `Install pcXMB v${availableUpdate.latestVersion}`
+                : 'Check for pcXMB Updates',
+            subtitle:
+              updateStatus === 'installing'
+                ? 'Downloading & verifying signed update package…'
+                : updateStatus === 'checking'
+                  ? 'Checking GitHub Releases (gh0st011/pcXMB)…'
+                  : availableUpdate?.available && availableUpdate.latestVersion
+                    ? `New release ready (current v${availableUpdate.currentVersion}) · Select to update & relaunch`
+                    : 'Signed in-app updater · Current version v1.0.3',
+            valueLabel:
+              updateStatus === 'checking'
+                ? 'Checking…'
+                : updateStatus === 'installing'
+                  ? 'Installing…'
+                  : availableUpdate?.available && availableUpdate.latestVersion
+                    ? `v${availableUpdate.latestVersion}`
+                    : updateStatus === 'upToDate'
+                      ? 'Up to date'
+                      : 'v1.0.3',
+            icon: () => (
+              <RefreshCw
+                className={`h-7 w-7 text-sky-300 ${
+                  updateStatus === 'checking' || updateStatus === 'installing' ? 'animate-spin' : ''
+                }`}
+              />
+            ),
+            onActivate: () => {
+              if (updateStatus === 'checking' || updateStatus === 'installing') return;
+              xmbAudio.playConfirm();
+              if (!isTauriRuntime()) {
+                showToast(
+                  'Desktop Updater Ready',
+                  'Signed auto-updates run inside the native Windows & macOS executables (v1.0.3).'
+                );
+                return;
+              }
+              if (availableUpdate?.available) {
+                setUpdateStatus('installing');
+                showToast(
+                  `Installing pcXMB v${availableUpdate.latestVersion ?? 'latest'}`,
+                  'Downloading verified update — pcXMB will restart automatically.',
+                  'info'
+                );
+                void desktopBridge.installAppUpdate().catch((err) => {
+                  setUpdateStatus('available');
+                  const detail = err instanceof Error ? err.message : String(err);
+                  showToast('Update installation failed', detail, 'warning');
+                });
+                return;
+              }
+              setUpdateStatus('checking');
+              void desktopBridge
+                .checkForAppUpdate()
+                .then((info) => {
+                  if (info.available) {
+                    setAvailableUpdate(info);
+                    setUpdateStatus('available');
+                    showToast(
+                      `Update available: v${info.latestVersion ?? 'latest'}`,
+                      'Select this option again to download, install, and relaunch.',
+                      'success'
+                    );
+                  } else {
+                    setAvailableUpdate(null);
+                    setUpdateStatus('upToDate');
+                    showToast(
+                      'pcXMB is up to date',
+                      `Running the latest release (v${info.currentVersion}).`,
+                      'success'
+                    );
+                  }
+                })
+                .catch((err) => {
+                  setUpdateStatus('idle');
+                  const detail = err instanceof Error ? err.message : String(err);
+                  showToast('Update check failed', detail, 'warning');
+                });
+            },
+          },
         ];
       }
 
@@ -2351,6 +2491,8 @@ export default function App() {
     showToast,
     storeApps,
     subFolder,
+    availableUpdate,
+    updateStatus,
     videoApps,
     visibleLibraryGames,
   ]);

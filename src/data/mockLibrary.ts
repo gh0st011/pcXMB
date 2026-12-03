@@ -110,6 +110,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   performanceOverlayEnabled: false,
   performanceOverlayMode: 'compact',
   demoMode: false,
+  autoUpdateEnabled: true,
 };
 
 export const DISCORD_VOICE_CHANNELS: DiscordVoiceChannel[] = [

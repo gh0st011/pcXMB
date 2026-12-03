@@ -289,6 +289,15 @@ export interface AppSettings {
   performanceOverlayEnabled: boolean;
   performanceOverlayMode: PerformanceOverlayMode;
   demoMode: boolean;
+  autoUpdateEnabled: boolean;
+}
+
+export interface AppUpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  latestVersion?: string | null;
+  releaseNotes?: string | null;
+  publishedAt?: string | null;
 }
 
 export interface SuspendedTarget {

@@ -7,6 +7,7 @@ import {
 import { getBrowserOptionsForOs } from '../data/osCatalog';
 import {
   AppSettings,
+  AppUpdateInfo,
   AudioOutputDevice,
   BrowserId,
   BrowserOption,
@@ -503,5 +504,25 @@ export const desktopBridge = {
       powerWatts: Math.round(52 + waveB * 12 + jitter * 2),
       source: 'simulated',
     };
+  },
+
+  async checkForAppUpdate(): Promise<AppUpdateInfo> {
+    if (isTauriRuntime()) {
+      return invokeTauri<AppUpdateInfo>('check_for_app_update');
+    }
+    return {
+      available: false,
+      currentVersion: '1.0.3',
+      latestVersion: null,
+      releaseNotes: null,
+      publishedAt: null,
+    };
+  },
+
+  async installAppUpdate(): Promise<string> {
+    if (isTauriRuntime()) {
+      return invokeTauri<string>('install_app_update');
+    }
+    return 'Auto-update is only available in the native Windows & macOS desktop builds.';
   },
 };

@@ -11,9 +11,11 @@ mod scanner;
 mod scraper;
 mod telemetry;
 mod themes;
+mod updater;
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::scan_game_libraries,
             commands::launch_and_monitor_game,
@@ -44,6 +46,8 @@ fn main() {
             commands::save_library_cache,
             commands::load_library_cache,
             commands::get_system_performance,
+            commands::check_for_app_update,
+            commands::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pcXMB Tauri application");

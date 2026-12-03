@@ -1,8 +1,8 @@
 use crate::launcher;
 use crate::media;
 use crate::models::{
-    AppSettings, AudioOutputDevice, BrowserOption, GameEntry, LocalMediaFile, ScrapeResult,
-    SystemPerformanceSnapshot, ThemeConfig, WifiNetwork,
+    AppSettings, AppUpdateInfo, AudioOutputDevice, BrowserOption, GameEntry, LocalMediaFile,
+    ScrapeResult, SystemPerformanceSnapshot, ThemeConfig, WifiNetwork,
 };
 use crate::network;
 use crate::power;
@@ -10,6 +10,7 @@ use crate::scanner;
 use crate::scraper;
 use crate::telemetry;
 use crate::themes;
+use crate::updater;
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -192,4 +193,14 @@ pub fn load_library_cache() -> Vec<GameEntry> {
 #[tauri::command]
 pub fn get_system_performance() -> SystemPerformanceSnapshot {
     telemetry::sample_system_performance()
+}
+
+#[tauri::command]
+pub async fn check_for_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    updater::check_for_update(&app).await
+}
+
+#[tauri::command]
+pub async fn install_app_update(app: AppHandle) -> Result<String, String> {
+    updater::install_update(&app).await
 }

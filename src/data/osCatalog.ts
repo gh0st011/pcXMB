@@ -46,6 +46,7 @@ export function getDefaultSettingsForOs(
     performanceOverlayMode: 'compact',
     // Native executables start clean (no fake demo data); browser preview starts with Demo Mode on
     demoMode: !isNativeDesktop,
+    autoUpdateEnabled: true,
   };
 }
 
