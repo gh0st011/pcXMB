@@ -14,6 +14,7 @@ import {
   Gamepad,
   Globe,
   Headphones,
+  Info,
   KeyRound,
   LogOut,
   Monitor,
@@ -98,7 +99,10 @@ import { xmbAudio } from './lib/audio';
 import { readOfflineCacheStats, syncLibraryToOfflineCache } from './lib/localCache';
 import { getOsLabels } from './lib/platform';
 import { isStorefrontEnabledByPlugins, mergeWithBuiltinPlugins } from './lib/plugins';
+import packageJson from '../package.json';
 import { desktopBridge, isTauriRuntime } from './lib/tauriBridge';
+
+const APP_VERSION = packageJson.version;
 import {
   ActiveOverlay,
   AppSettings,
@@ -164,6 +168,7 @@ const CATEGORY_META: Record<XmbCategoryId, { label: string }> = {
 };
 
 type SettingsGroupId =
+  | 'updatesAbout'
   | 'windowsNetwork'
   | 'layoutOrder'
   | 'themes'
@@ -1603,24 +1608,13 @@ export default function App() {
               );
             },
           },
-          {
-            id: 'setting-auto-update',
-            title: 'Automatic Updates',
-            subtitle: 'Check GitHub Releases on launch and auto-install signed pcXMB updates',
-            valueLabel: settings.autoUpdateEnabled !== false ? 'On' : 'Off',
-            icon: () => <CloudDownload className="h-7 w-7 text-emerald-300" />,
-            onActivate: () => {
-              xmbAudio.playConfirm();
-              const next = !(settings.autoUpdateEnabled !== false);
-              setSettings((s) => ({ ...s, autoUpdateEnabled: next }));
-              showToast(
-                `Automatic Updates ${next ? 'Enabled' : 'Disabled'}`,
-                next
-                  ? 'pcXMB will automatically update when a new signed release is published.'
-                  : 'You can still check for updates manually anytime below.'
-              );
-            },
-          },
+        ];
+      }
+
+      if (groupId === 'updatesAbout') {
+        const osLabels = getOsLabels();
+        const isNativeDesktop = isTauriRuntime();
+        return [
           {
             id: 'setting-check-updates',
             title:
@@ -1634,7 +1628,7 @@ export default function App() {
                   ? 'Checking GitHub Releases (gh0st011/pcXMB)…'
                   : availableUpdate?.available && availableUpdate.latestVersion
                     ? `New release ready (current v${availableUpdate.currentVersion}) · Select to update & relaunch`
-                    : 'Signed in-app updater · Current version v1.0.5',
+                    : `Signed in-app updater · Current version v${APP_VERSION}`,
             valueLabel:
               updateStatus === 'checking'
                 ? 'Checking…'
@@ -1644,7 +1638,7 @@ export default function App() {
                     ? `v${availableUpdate.latestVersion}`
                     : updateStatus === 'upToDate'
                       ? 'Up to date'
-                      : 'v1.0.5',
+                      : `v${APP_VERSION}`,
             icon: () => (
               <RefreshCw
                 className={`h-7 w-7 text-sky-300 ${
@@ -1658,7 +1652,7 @@ export default function App() {
               if (!isTauriRuntime()) {
                 showToast(
                   'Desktop Updater Ready',
-                  'Signed auto-updates run inside the native Windows & macOS executables (v1.0.5).'
+                  `Signed auto-updates run inside the native Windows & macOS executables (v${APP_VERSION}).`
                 );
                 return;
               }
@@ -1703,6 +1697,50 @@ export default function App() {
                   const detail = err instanceof Error ? err.message : String(err);
                   showToast('Update check failed', detail, 'warning');
                 });
+            },
+          },
+          {
+            id: 'setting-auto-update',
+            title: 'Automatic Updates',
+            subtitle: 'Check GitHub Releases on launch and auto-install signed pcXMB updates',
+            valueLabel: settings.autoUpdateEnabled !== false ? 'On' : 'Off',
+            icon: () => <CloudDownload className="h-7 w-7 text-emerald-300" />,
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              const next = !(settings.autoUpdateEnabled !== false);
+              setSettings((s) => ({ ...s, autoUpdateEnabled: next }));
+              showToast(
+                `Automatic Updates ${next ? 'Enabled' : 'Disabled'}`,
+                next
+                  ? 'pcXMB will automatically update when a new signed release is published.'
+                  : 'Automatic update checks are disabled. You can still check manually above.'
+              );
+            },
+          },
+          {
+            id: 'about-version-info',
+            title: `About pcXMB`,
+            subtitle: `Version v${APP_VERSION} · ${osLabels.osName} · ${
+              isNativeDesktop ? 'Native Desktop Build' : 'Web Preview'
+            }`,
+            valueLabel: `v${APP_VERSION}`,
+            icon: () => <Info className="h-7 w-7 text-white/90" />,
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              showToast(
+                `pcXMB v${APP_VERSION}`,
+                `${osLabels.osName} (${isNativeDesktop ? 'Native Desktop' : 'Web Preview'}) · Signed GitHub Auto-Updater`
+              );
+            },
+          },
+          {
+            id: 'about-github-releases',
+            title: 'Release Notes & GitHub Releases',
+            subtitle: 'Open github.com/gh0st011/pcXMB/releases in your configured browser',
+            valueLabel: 'gh0st011/pcXMB',
+            icon: () => <ExternalLink className="h-7 w-7 text-sky-300" />,
+            onActivate: () => {
+              void launchWebBrowser(undefined, 'https://github.com/gh0st011/pcXMB/releases');
             },
           },
         ];
@@ -2163,6 +2201,31 @@ export default function App() {
     if (activeCategory === 'settings') {
       const osLabels = getOsLabels();
       return [
+        {
+          id: 'group-updates-about',
+          title: 'System Update & About',
+          subtitle:
+            availableUpdate?.available && availableUpdate.latestVersion
+              ? `Update ready: v${availableUpdate.latestVersion} (Current: v${APP_VERSION})`
+              : `pcXMB v${APP_VERSION} · Auto-Updates ${
+                  settings.autoUpdateEnabled !== false ? 'On' : 'Off'
+                }`,
+          valueLabel:
+            availableUpdate?.available && availableUpdate.latestVersion
+              ? `Update v${availableUpdate.latestVersion}`
+              : `v${APP_VERSION}`,
+          hasSubFolder: true,
+          icon: () => <CloudDownload className="h-8 w-8 text-emerald-300" />,
+          onActivate: () => {
+            xmbAudio.playConfirm();
+            setSubFolder({
+              category: 'settings',
+              id: 'updatesAbout',
+              label: 'System Update & About',
+            });
+            setSubItemIndex(0);
+          },
+        },
         {
           id: 'group-windows-network',
           title: osLabels.systemSettingsLabel,

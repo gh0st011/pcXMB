@@ -1,3 +1,4 @@
+import packageJson from '../../package.json';
 import {
   INITIAL_AUDIO_OUTPUTS,
   INITIAL_WIFI_NETWORKS,
@@ -512,7 +513,7 @@ export const desktopBridge = {
     }
     return {
       available: false,
-      currentVersion: '1.0.5',
+      currentVersion: packageJson.version,
       latestVersion: null,
       releaseNotes: null,
       publishedAt: null,
