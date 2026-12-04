@@ -1,13 +1,9 @@
 # pcXMB Retro Controller & Glyph Icon Pack
 
-Drop your custom `.svg` or `.png` controller and button glyph icons into this folder.
+Controller icons are organized into three visual style folders:
 
-## Retro Console Icons (`ConsolePlatformIcon`)
-- `ps1.svg` / `ps1.png` — PlayStation 1
-- `ps2.svg` / `ps2.png` — PlayStation 2
-- `gamecube.svg` / `gamecube.png` — Nintendo GameCube
-- `n64.svg` / `n64.png` — Nintendo 64
-- `snes.svg` / `snes.png` — Super Nintendo (SNES)
-- `gba.svg` / `gba.png` — Game Boy Advance
+- `solid/` — Solid filled controller glyphs
+- `outline/` — Line/outline controller glyphs
+- `duotone/` — Two-tone controller glyphs
 
-*(You can also drop additional systems like `nes`, `genesis`, `dreamcast`, `psp`, `ps3`, `xbox`, `switch`, etc., or button glyphs like `confirm`, `cancel`, `options`, `quick-menu`, `l1`, `r1`, `dpad`, and tell us the filenames so we can map them directly.)*
+Place matching `.svg` (or `.png`) filenames in each folder (for example: `ps1.svg`, `ps2.svg`, `ps5.svg`, `snes.svg`, `n64.svg`, `gamecube.svg`, `xbox-series-x.svg`, `switch-pro.svg`, etc.).
