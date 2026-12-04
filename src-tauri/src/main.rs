@@ -48,6 +48,8 @@ fn main() {
             commands::get_system_performance,
             commands::check_for_app_update,
             commands::install_app_update,
+            commands::check_fullscreen_automation_permission,
+            commands::open_fullscreen_automation_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pcXMB Tauri application");

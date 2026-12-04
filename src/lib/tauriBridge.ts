@@ -526,4 +526,21 @@ export const desktopBridge = {
     }
     return 'Auto-update is only available in the native Windows & macOS desktop builds.';
   },
+
+  async checkFullscreenAutomationPermission(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      try {
+        return await invokeTauri<boolean>('check_fullscreen_automation_permission');
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  },
+
+  async openFullscreenAutomationSettings(): Promise<void> {
+    if (isTauriRuntime()) {
+      await invokeTauri<void>('open_fullscreen_automation_settings');
+    }
+  },
 };

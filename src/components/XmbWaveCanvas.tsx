@@ -163,6 +163,8 @@ out vec4 outColor;
 
 uniform vec2 u_resolution;
 uniform float u_time;
+uniform float u_warpPhase;
+uniform float u_jumpFactor;
 uniform float u_sparkleDensity;
 uniform vec3 u_bgDeep;
 uniform vec3 u_bgMid;
@@ -215,44 +217,48 @@ vec3 hyperspaceLayer(
   float rndB = hash11(sectorId * 4.71 + layerSeed * 53.79);
   float rndC = hash11(sectorId * 9.19 + layerSeed * 97.31);
 
-  if (rndA < 0.24) return vec3(0.0);
+  if (rndA < 0.34) return vec3(0.0);
 
   float jitter = (rndB - 0.5) * 0.62;
   float angDist = abs(sectorLocal - jitter);
 
-  // Keep streak thickness razor-sharp across the entire radius
-  float lineWidth = (0.044 + 0.026 * rndC) / max(r * 2.5 + 0.20, 0.20);
+  // Subtle crisp points while floating in realspace, slim razor streaks in hyperspace
+  float baseThickness = mix(0.028, 0.036, jumpFactor);
+  float lineWidth = (baseThickness + 0.018 * rndC) / max(r * 2.5 + 0.22, 0.22);
   float coreMask = exp(-pow(angDist / max(lineWidth, 0.002), 2.0));
-  float haloMask = exp(-pow(angDist / max(lineWidth * 3.5, 0.006), 2.0)) * 0.38;
+  float haloMask = exp(-pow(angDist / max(lineWidth * 3.0, 0.006), 2.0)) * mix(0.14, 0.30, jumpFactor);
 
-  // Perspective radial acceleration from vanishing point outward
-  float starSpeed = speed * (0.62 + 0.78 * rndC);
+  // Perspective radial travel driven by monotonic integrated warp phase (never reverses)
+  float starSpeed = speed * (0.62 + 0.72 * rndC);
   float cycle = fract(t * starSpeed + rndB * 6.0);
-  float headR = 0.015 + pow(max(cycle, 0.0001), 2.15) * 1.48;
+  float headR = 0.02 + pow(max(cycle, 0.0001), 2.05) * 1.46;
 
-  // Stars stretch smoothly from pinpoints into blazing lightspeed lines on jump
-  float baseLen = mix(0.016, 0.26 + 0.44 * rndC, jumpFactor);
-  float streakLen = baseLen * (0.28 + headR * 1.50);
+  // Compact star pinpoints during realspace drift -> elongated lightspeed streaks in hyperspace
+  float baseLen = mix(0.008, 0.19 + 0.32 * rndC, jumpFactor);
+  float streakLen = baseLen * (0.24 + headR * 1.25);
   float tailR = max(0.005, headR - streakLen);
 
-  float inRange = smoothstep(tailR - 0.022, tailR + streakLen * 0.35, r)
-                * smoothstep(headR + 0.018, headR - 0.008, r);
-  float headBoost = exp(-pow((r - headR) / max(0.015 + 0.024 * headR, 0.008), 2.0)) * 0.95;
+  float inRange = smoothstep(tailR - 0.014, tailR + max(streakLen * 0.35, 0.006), r)
+                * smoothstep(headR + 0.014, headR - 0.006, r);
+  float headBoost = exp(-pow((r - headR) / max(0.012 + 0.018 * headR, 0.006), 2.0)) * 0.85;
 
   // Avoid visual pinching at the exact center vanishing point
-  float centerFade = smoothstep(0.018, 0.13, r);
+  float centerFade = smoothstep(0.02, 0.14, r);
 
-  vec3 starCore = mix(vec3(0.96, 0.99, 1.0), u_sparkleTint, 0.25 * rndA);
+  // Gentle twinkle when slowly drifting in realspace
+  float twinkle = mix(0.72 + 0.28 * sin(u_time * (1.2 + rndC * 2.2) + rndB * 20.0), 1.0, jumpFactor);
+
+  vec3 starCore = mix(vec3(0.95, 0.98, 1.0), u_sparkleTint, 0.28 * rndA);
   vec3 starHalo = mix(u_ribbonPrimary, vec3(0.32, 0.66, 1.0), 0.55);
 
-  float intensity = (inRange + headBoost * inRange) * centerFade * brightness;
+  float intensity = (inRange + headBoost * inRange) * centerFade * brightness * twinkle;
   return (starCore * coreMask + starHalo * haloMask) * intensity;
 }
 
 void main() {
   vec2 uv = v_uv;
   float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-  // Subtle right-of-center vanishing point so the left-side XMB cross-bar stays clean & dramatic
+  // Subtle right-of-center vanishing point so the left-side XMB cross-bar stays clean & legible
   vec2 center = vec2(0.56, 0.50);
   vec2 p = (uv - center) * vec2(aspect, 1.0);
 
@@ -261,47 +267,47 @@ void main() {
   float angleNorm = (angle + 3.14159265) / 6.28318530;
 
   float t = u_time;
-  // Dramatic initial 2.2s jump-to-lightspeed transition that settles into steady hyperspace cruise
-  float jumpFactor = smoothstep(0.0, 2.2, t);
-  float warpTime = t * mix(0.28, 0.68, jumpFactor);
+  float warpPhase = u_warpPhase;
+  float jumpFactor = clamp(u_jumpFactor, 0.0, 1.0);
 
-  // Deep space void base
-  vec3 color = mix(u_bgDeep, u_bgMid * 0.55, exp(-r * 1.45));
+  // Deep space void base (extra calm and dark while floating in realspace)
+  vec3 color = mix(u_bgDeep, u_bgMid * (0.28 + 0.34 * jumpFactor), exp(-r * 1.55));
 
-  // Seamless 360-degree volumetric blue hyperspace tunnel clouds streaming radially outward
+  // Seamless 360-degree blue hyperspace tunnel clouds — only bloom during the hyperspace phase
   float logR = log(max(r, 0.02));
-  vec2 tunnelUvA = vec2(angleNorm * 14.0, logR * 2.2 - warpTime * 2.4);
-  vec2 tunnelUvB = vec2(angleNorm * 24.0 + 3.0, logR * 3.1 - warpTime * 3.6);
+  vec2 tunnelUvA = vec2(angleNorm * 14.0, logR * 2.1 - warpPhase * 2.6);
+  vec2 tunnelUvB = vec2(angleNorm * 24.0 + 3.0, logR * 2.9 - warpPhase * 3.8);
   float cloudA = periodicValueNoise(tunnelUvA, 14.0);
   float cloudB = periodicValueNoise(tunnelUvB, 24.0);
-  float tunnelClouds = pow(max(cloudA * 0.6 + cloudB * 0.4, 0.0001), 2.1);
+  float tunnelClouds = pow(max(cloudA * 0.6 + cloudB * 0.4, 0.0001), 2.2);
 
-  float tunnelMask = smoothstep(0.04, 0.35, r) * smoothstep(1.35, 0.25, r);
-  color += mix(u_bgMid, u_bgHorizon, cloudB) * tunnelClouds * tunnelMask * (0.48 + 0.32 * jumpFactor);
+  float tunnelMask = smoothstep(0.05, 0.36, r) * smoothstep(1.32, 0.24, r);
+  color += mix(u_bgMid, u_bgHorizon, cloudB) * tunnelClouds * tunnelMask * (0.44 * jumpFactor);
 
-  // Subtle central hyperspace aperture glow
-  float coreGlow = exp(-pow(r / 0.24, 2.0));
-  color += u_ribbonPrimary * coreGlow * (0.16 + 0.14 * jumpFactor);
+  // Soft central hyperspace aperture glow that breathes in during the jump
+  float coreGlow = exp(-pow(r / 0.23, 2.0));
+  color += u_ribbonPrimary * coreGlow * (0.04 + 0.16 * jumpFactor);
 
-  // 4 layered depth fields of rushing lightspeed star streaks
-  float densityScale = clamp(u_sparkleDensity, 0.4, 2.0);
-  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 76.0, 0.82, 1.0, 0.92 * densityScale);
-  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 128.0, 0.64, 2.0, 0.78 * densityScale);
-  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 196.0, 0.48, 3.0, 0.62 * densityScale);
-  color += hyperspaceLayer(angleNorm, r, warpTime, jumpFactor, 268.0, 0.36, 4.0, 0.44 * densityScale);
+  // 4 measured depth layers of drifting stars that stretch into hyperspace streaks and settle back
+  float densityScale = clamp(u_sparkleDensity, 0.4, 1.45);
+  float layerBoost = mix(0.62, 0.84, jumpFactor);
+  color += hyperspaceLayer(angleNorm, r, warpPhase, jumpFactor, 64.0, 0.78, 1.0, 0.72 * layerBoost * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpPhase, jumpFactor, 110.0, 0.60, 2.0, 0.60 * layerBoost * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpPhase, jumpFactor, 168.0, 0.44, 3.0, 0.46 * layerBoost * densityScale);
+  color += hyperspaceLayer(angleNorm, r, warpPhase, jumpFactor, 232.0, 0.32, 4.0, 0.34 * layerBoost * densityScale);
 
-  // Subtle background deep-space starfield visible behind the warp streaks
-  vec2 starGrid = floor((uv - 0.5) * vec2(aspect, 1.0) * 62.0);
-  vec2 starLocal = fract((uv - 0.5) * vec2(aspect, 1.0) * 62.0) - 0.5;
+  // Serene distant deep-space background stars (prominent during floating realspace, softer in warp)
+  vec2 starGrid = floor((uv - 0.5) * vec2(aspect, 1.0) * 58.0);
+  vec2 starLocal = fract((uv - 0.5) * vec2(aspect, 1.0) * 58.0) - 0.5;
   float starRnd = hash21(starGrid + 17.3);
-  if (starRnd > 0.935) {
+  if (starRnd > 0.915) {
     float sd = length(starLocal);
-    float twinkle = 0.55 + 0.45 * sin(t * (1.8 + starRnd * 4.0) + starRnd * 31.0);
-    float starDot = smoothstep(0.11, 0.0, sd) * twinkle * (1.0 - jumpFactor * 0.45);
-    color += u_sparkleTint * starDot * 0.55;
+    float twinkle = 0.55 + 0.45 * sin(t * (1.3 + starRnd * 2.8) + starRnd * 31.0);
+    float starDot = smoothstep(0.11, 0.0, sd) * twinkle * mix(0.85, 0.25, jumpFactor);
+    color += u_sparkleTint * starDot * 0.62;
   }
 
-  // Gentle vignette & soft left-edge contrast protection for crisp XMB text legibility
+  // Gentle vignette for crisp XMB text & icon contrast
   float vignette = smoothstep(1.48, 0.22, length((uv - center) * vec2(0.95, 1.0)));
   color *= mix(0.55, 1.0, vignette);
 
@@ -339,8 +345,14 @@ export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
     let program: WebGLProgram | null = null;
     let buffer: WebGLBuffer | null = null;
     let elapsed = 0;
+    let warpPhase = 0;
     let lastTimestamp = performance.now();
     let contextLost = false;
+
+    const smoothstep = (edge0: number, edge1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
 
     const compileShader = (type: number, source: string) => {
       const shader = gl.createShader(type);
@@ -415,14 +427,30 @@ export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
       lastTimestamp = now;
 
       const currentTheme = themeRef.current;
+
+      // 16-second breathing hyperspace cycle:
+      // 0.0–5.5s: slow serene floating starfield
+      // 5.5–7.5s: smooth jump to hyperspace
+      // 7.5–11.5s: stately, measured hyperspace cruise
+      // 11.5–14.0s: smooth drop back out of hyperspace
+      // 14.0–16.0s: calm floating starfield before next jump
+      const cycleT = elapsed % 16.0;
+      const jumpIn = smoothstep(5.5, 7.5, cycleT);
+      const jumpOut = 1.0 - smoothstep(11.5, 14.0, cycleT);
+      const jumpFactor = reducedMotion ? 0.0 : Math.min(jumpIn, jumpOut);
+
       if (!reducedMotion && !pausedRef.current) {
         elapsed += dt * currentTheme.ribbonSpeed;
+        const instantWarpSpeed = 0.045 + jumpFactor * 0.29;
+        warpPhase += dt * currentTheme.ribbonSpeed * instantWarpSpeed;
       }
 
       gl.useProgram(program);
 
       const uRes = gl.getUniformLocation(program, 'u_resolution');
       const uTime = gl.getUniformLocation(program, 'u_time');
+      const uWarpPhase = gl.getUniformLocation(program, 'u_warpPhase');
+      const uJumpFactor = gl.getUniformLocation(program, 'u_jumpFactor');
       const uSparkleDensity = gl.getUniformLocation(program, 'u_sparkleDensity');
       const uBgDeep = gl.getUniformLocation(program, 'u_bgDeep');
       const uBgMid = gl.getUniformLocation(program, 'u_bgMid');
@@ -433,6 +461,8 @@ export function XmbWaveCanvas({ theme, isPaused }: XmbWaveCanvasProps) {
 
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform1f(uTime, elapsed);
+      if (uWarpPhase) gl.uniform1f(uWarpPhase, warpPhase);
+      if (uJumpFactor) gl.uniform1f(uJumpFactor, jumpFactor);
       gl.uniform1f(uSparkleDensity, reducedMotion ? 0.0 : currentTheme.sparkleDensity);
       gl.uniform3fv(uBgDeep, hexToRgbVec(currentTheme.waveColors.bgDeep));
       gl.uniform3fv(uBgMid, hexToRgbVec(currentTheme.waveColors.bgMid));

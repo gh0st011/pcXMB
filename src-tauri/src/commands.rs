@@ -204,3 +204,13 @@ pub async fn check_for_app_update(app: AppHandle) -> Result<AppUpdateInfo, Strin
 pub async fn install_app_update(app: AppHandle) -> Result<String, String> {
     updater::install_update(&app).await
 }
+
+#[tauri::command]
+pub fn check_fullscreen_automation_permission() -> bool {
+    media::check_fullscreen_automation_permission()
+}
+
+#[tauri::command]
+pub fn open_fullscreen_automation_settings() -> Result<(), String> {
+    media::open_fullscreen_automation_settings()
+}

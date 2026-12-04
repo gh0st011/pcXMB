@@ -348,6 +348,7 @@ export default function App() {
     'idle' | 'checking' | 'available' | 'installing' | 'upToDate'
   >('idle');
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [fullscreenAutomationGranted, setFullscreenAutomationGranted] = useState<boolean>(true);
   const [scanning, setScanning] = useState(false);
   const [previewGame, setPreviewGame] = useState<GameEntry | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -394,6 +395,23 @@ export default function App() {
     () => plugins.some((p) => p.category === 'achievements' && p.enabled),
     [plugins]
   );
+
+  // Check macOS Accessibility permission (required for putting arbitrary .app / Safari windows into native fullscreen)
+  useEffect(() => {
+    if (!isNativeDesktop || getOsLabels().os !== 'macos') return;
+    let active = true;
+    const refreshPermission = () => {
+      void desktopBridge.checkFullscreenAutomationPermission().then((granted) => {
+        if (active) setFullscreenAutomationGranted(granted);
+      });
+    };
+    refreshPermission();
+    window.addEventListener('focus', refreshPermission);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshPermission);
+    };
+  }, [isNativeDesktop]);
 
   // Persist to localStorage, Offline-First IndexedDB Cache & Tauri backend
   useEffect(() => {
@@ -746,6 +764,23 @@ export default function App() {
           app,
           settings.defaultBrowser
         );
+        const isChromiumBrowser =
+          settings.defaultBrowser === 'chrome' ||
+          settings.defaultBrowser === 'edge' ||
+          settings.defaultBrowser === 'brave' ||
+          settings.defaultBrowser === 'opera';
+        const needsMacAccessibility =
+          mode === 'tauri' &&
+          getOsLabels().os === 'macos' &&
+          !fullscreenAutomationGranted &&
+          (app.launchMethod !== 'web-app' || !isChromiumBrowser);
+        if (needsMacAccessibility) {
+          showToast(
+            'Enable Fullscreen App Control on macOS',
+            'Grant pcXMB Accessibility access in Settings → macOS System & Network to auto-fullscreen every app.',
+            'info'
+          );
+        }
         setOverlay({
           type: 'suspendedTarget',
           target: {
@@ -766,7 +801,7 @@ export default function App() {
         );
       }
     },
-    [settings.defaultBrowser, showToast]
+    [fullscreenAutomationGranted, settings.defaultBrowser, showToast]
   );
 
   // Launch Web Browser (asks for default browser on first launch!)
@@ -792,6 +827,20 @@ export default function App() {
           url,
           browserOptions
         );
+        const isChromiumBrowser =
+          chosen === 'chrome' || chosen === 'edge' || chosen === 'brave' || chosen === 'opera';
+        if (
+          mode === 'tauri' &&
+          getOsLabels().os === 'macos' &&
+          !fullscreenAutomationGranted &&
+          !isChromiumBrowser
+        ) {
+          showToast(
+            `Enable Fullscreen App Control for ${browserName}`,
+            'Grant pcXMB Accessibility access in Settings → macOS System & Network (or pick Chrome/Brave/Edge).',
+            'info'
+          );
+        }
         setOverlay({
           type: 'suspendedTarget',
           target: {
@@ -812,7 +861,7 @@ export default function App() {
         );
       }
     },
-    [browserOptions, settings.defaultBrowser, showToast]
+    [browserOptions, fullscreenAutomationGranted, settings.defaultBrowser, showToast]
   );
 
   // Music transport controls (shared by Music library, mini-bar, and Hold-Guide Quick Menu)
@@ -1371,6 +1420,32 @@ export default function App() {
               setOverlay({ type: 'audioDisplaySwitcher' });
             },
           },
+          ...(osLabels.os === 'macos'
+            ? [
+                {
+                  id: 'mac-fullscreen-accessibility',
+                  title: 'Fullscreen App Control (macOS Accessibility)',
+                  subtitle: fullscreenAutomationGranted
+                    ? 'Granted · pcXMB can automatically enter native macOS full-screen for launched apps & Safari'
+                    : 'Permission needed · Enable pcXMB in Privacy & Security → Accessibility to auto-fullscreen all apps',
+                  valueLabel: fullscreenAutomationGranted ? 'Granted' : 'Permission Needed',
+                  icon: () => (
+                    <Monitor
+                      className={`h-7 w-7 ${fullscreenAutomationGranted ? 'text-emerald-300' : 'text-amber-300'}`}
+                    />
+                  ),
+                  onActivate: () => {
+                    xmbAudio.playConfirm();
+                    void desktopBridge.openFullscreenAutomationSettings().catch(() => {});
+                    showToast(
+                      'Opened macOS Accessibility Settings',
+                      'Toggle pcXMB ON under Privacy & Security → Accessibility so launched apps open full-screen.',
+                      'info'
+                    );
+                  },
+                },
+              ]
+            : []),
           {
             id: 'win-volume',
             title: 'System Master Volume',
@@ -2536,6 +2611,7 @@ export default function App() {
     defaultBrowserObj,
     discordState.connectedChannelId,
     favoriteGames,
+    fullscreenAutomationGranted,
     games,
     handleScanLibraries,
     handleScanWifi,

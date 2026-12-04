@@ -26,6 +26,55 @@ fn sanitize_applescript_str(input: &str) -> String {
     input.replace('\\', "").replace('"', "")
 }
 
+/// Returns a dedicated per-browser profile directory for pcXMB so Chromium browsers
+/// (Chrome, Edge, Brave, Opera) ALWAYS launch in a true isolated fullscreen window
+/// even when the user already has a personal browser session open.
+fn console_browser_profile_dir(browser_id: &str) -> Option<PathBuf> {
+    let base = dirs::data_dir()?;
+    let dir = base.join("pcXMB").join("browser-profiles").join(browser_id);
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+/// Checks whether pcXMB has OS permission to automatically promote spawned apps into full-screen.
+/// On Windows/Linux this is always true; on macOS it checks System Events Accessibility permission.
+pub fn check_fullscreen_automation_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"
+            tell application "System Events"
+                return UI elements enabled
+            end tell
+        "#;
+        if let Ok(output) = Command::new("osascript").args(["-e", script]).output() {
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_lowercase();
+            return output.status.success() && stdout == "true";
+        }
+        false
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Opens macOS System Settings → Privacy & Security → Accessibility so the user can enable
+/// automatic fullscreen promotion for all spawned macOS apps in one click.
+pub fn open_fullscreen_automation_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS Accessibility settings: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(())
+    }
+}
+
 /// Best-effort background helper that promotes newly spawned apps/windows into native fullscreen
 /// on both macOS and Windows so the user never sees floating desktop windows or wallpaper.
 pub fn promote_app_fullscreen(
@@ -42,8 +91,9 @@ pub fn promote_app_fullscreen(
                 .map(sanitize_applescript_str)
                 .filter(|s| !s.is_empty());
 
-            // Wait for the spawned app window to appear, retrying briefly for slower Electron/media apps
-            let delays_ms = [550u64, 650, 800, 900, 1000];
+            // Retry across ~6 seconds so slower Electron/media apps (Spotify, Discord, Steam, Plex)
+            // have time to finish creating their main window before switching into native Full Screen
+            let delays_ms = [400u64, 500, 600, 700, 750, 800, 850, 900];
             for delay in delays_ms {
                 std::thread::sleep(Duration::from_millis(delay));
 
@@ -57,15 +107,34 @@ pub fn promote_app_fullscreen(
                                 if (count of windows of targetProc) > 0 then
                                     set w to front window of targetProc
                                     try
-                                        if value of attribute "AXFullScreen" of w is false then
-                                            set value of attribute "AXFullScreen" of w to true
-                                        end if
-                                        return "DONE"
-                                    on error
-                                        try
-                                            keystroke "f" using {{control down, command down}}
+                                        if value of attribute "AXFullScreen" of w is true then
                                             return "DONE"
-                                        end try
+                                        end if
+                                        set value of attribute "AXFullScreen" of w to true
+                                        delay 0.15
+                                        if value of attribute "AXFullScreen" of w is true then
+                                            return "DONE"
+                                        end if
+                                    end try
+                                    try
+                                        tell menu bar 1 of targetProc
+                                            repeat with m in menu bar items
+                                                try
+                                                    set viewMenu to menu 1 of m
+                                                    repeat with mi in menu items of viewMenu
+                                                        set itemName to name of mi as text
+                                                        if itemName is "Enter Full Screen" or itemName is "Full Screen" or itemName is "Toggle Full Screen" then
+                                                            click mi
+                                                            return "DONE"
+                                                        end if
+                                                    end repeat
+                                                end try
+                                            end repeat
+                                        end tell
+                                    end try
+                                    try
+                                        keystroke "f" using {{control down, command down}}
+                                        return "DONE"
                                     end try
                                 end if
                             end if
@@ -82,15 +151,18 @@ pub fn promote_app_fullscreen(
                             if (count of windows of targetProc) > 0 then
                                 set w to front window of targetProc
                                 try
-                                    if value of attribute "AXFullScreen" of w is false then
-                                        set value of attribute "AXFullScreen" of w to true
-                                    end if
-                                    return "DONE"
-                                on error
-                                    try
-                                        keystroke "f" using {control down, command down}
+                                    if value of attribute "AXFullScreen" of w is true then
                                         return "DONE"
-                                    end try
+                                    end if
+                                    set value of attribute "AXFullScreen" of w to true
+                                    delay 0.15
+                                    if value of attribute "AXFullScreen" of w is true then
+                                        return "DONE"
+                                    end if
+                                end try
+                                try
+                                    keystroke "f" using {control down, command down}
+                                    return "DONE"
                                 end try
                             end if
                         end if
@@ -108,7 +180,7 @@ pub fn promote_app_fullscreen(
                 }
             }
 
-            // Fallback for scriptable apps like Safari if Accessibility permissions are not yet granted
+            // Fallback for Safari if Accessibility permission hasn't been enabled yet
             if let Some(ref name) = safe_name {
                 if name == "Safari" {
                     let bounds_script = r#"
@@ -151,8 +223,8 @@ public class WinFs {{
 "@
 $targetPid = {pid_val}
 $allowHotkey = {hotkey_flag}
-for ($i = 0; $i -lt 6; $i++) {{
-    Start-Sleep -Milliseconds 600
+for ($i = 0; $i -lt 8; $i++) {{
+    Start-Sleep -Milliseconds 550
     $hwnd = [IntPtr]::Zero
     if ($targetPid -gt 0) {{
         $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
@@ -186,7 +258,6 @@ for ($i = 0; $i -lt 6; $i++) {{
                 [void][WinFs]::GetWindowThreadProcessId($hwnd, [ref]$wpid)
                 $wproc = Get-Process -Id $wpid -ErrorAction SilentlyContinue
                 if ($wproc -and $wproc.ProcessName -eq 'ApplicationFrameHost') {{
-                    # Win + Shift + Enter toggles native fullscreen for UWP / Microsoft Store apps
                     [WinFs]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
                     [WinFs]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)
                     [WinFs]::keybd_event(0x0D, 0, 0, [UIntPtr]::Zero)
@@ -194,7 +265,7 @@ for ($i = 0; $i -lt 6; $i++) {{
                     [WinFs]::keybd_event(0x0D, 0, 2, [UIntPtr]::Zero)
                     [WinFs]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
                     [WinFs]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-                }} elseif ($wproc -and $wproc.ProcessName -match 'firefox|vlc|mpv|wmplayer') {{
+                }} elseif ($wproc -and $wproc.ProcessName -match 'firefox|vlc|mpv|wmplayer|spotify|discord') {{
                     [WinFs]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)
                     Start-Sleep -Milliseconds 40
                     [WinFs]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
@@ -335,31 +406,31 @@ pub fn detect_installed_browsers() -> Vec<BrowserOption> {
         (
             "chrome",
             "Google Chrome",
-            "Fast web apps & controller extensions",
+            "True chromeless fullscreen TV web-app mode & controller extensions",
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         ),
         (
             "firefox",
             "Mozilla Firefox",
-            "Independent Gecko engine & privacy controls",
+            "Independent Gecko engine with kiosk fullscreen mode",
             "/Applications/Firefox.app/Contents/MacOS/firefox",
         ),
         (
             "brave",
             "Brave Browser",
-            "Built-in ad blocking for streaming & web browsing",
+            "Built-in ad blocking & fullscreen TV web-app mode",
             "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
         ),
         (
             "edge",
             "Microsoft Edge",
-            "Supports fullscreen TV web-app mode",
+            "Supports chromeless fullscreen TV web-app mode",
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         ),
         (
             "opera",
             "Opera GX",
-            "Gaming browser with CPU & RAM limiters",
+            "Gaming browser with fullscreen mode & resource limiters",
             "/Applications/Opera GX.app/Contents/MacOS/Opera",
         ),
     ];
@@ -375,13 +446,13 @@ pub fn detect_installed_browsers() -> Vec<BrowserOption> {
         (
             "chrome",
             "Google Chrome",
-            "Fast web apps & controller extensions",
+            "Fast web apps & fullscreen TV mode",
             "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
         ),
         (
             "firefox",
             "Mozilla Firefox",
-            "Independent Gecko engine & privacy controls",
+            "Independent Gecko engine with kiosk fullscreen mode",
             "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
         ),
         (
@@ -466,14 +537,19 @@ fn launch_browser_fullscreen(browser_id: &str, url: &str, app_mode: bool) -> Res
             if is_chromium {
                 if let Some(exe) = resolve_browser_executable(browser_id) {
                     let mut cmd = Command::new(&exe);
+                    if let Some(profile_dir) = console_browser_profile_dir(browser_id) {
+                        cmd.arg(format!("--user-data-dir={}", profile_dir.display()));
+                    }
+                    cmd.args([
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--start-fullscreen",
+                        "--new-window",
+                    ]);
                     if app_mode {
-                        cmd.args([
-                            &format!("--app={}", target_url),
-                            "--start-fullscreen",
-                            "--new-window",
-                        ]);
+                        cmd.arg(format!("--app={}", target_url));
                     } else {
-                        cmd.args(["--start-fullscreen", "--new-window", target_url]);
+                        cmd.arg(target_url);
                     }
                     if cmd.spawn().is_ok() {
                         promote_app_fullscreen(mac_app_name.map(|s| s.to_string()), None, true);
@@ -495,6 +571,32 @@ fn launch_browser_fullscreen(browser_id: &str, url: &str, app_mode: bool) -> Res
                         return Ok(());
                     }
                 }
+            }
+
+            if browser_id == "safari" {
+                // Open in a dedicated foreground Safari window so it enters its own Full-Screen Space cleanly
+                let safe_url = sanitize_applescript_str(target_url);
+                let safari_script = format!(
+                    r#"
+                    tell application "Safari"
+                        activate
+                        make new document with properties {{URL:"{safe_url}"}}
+                    end tell
+                    "#
+                );
+                let launched = Command::new("osascript")
+                    .args(["-e", &safari_script])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !launched {
+                    Command::new("open")
+                        .args(["-a", "Safari", target_url])
+                        .spawn()
+                        .map_err(|e| format!("Failed to launch Safari on macOS: {}", e))?;
+                }
+                promote_app_fullscreen(Some("Safari".to_string()), None, true);
+                return Ok(());
             }
 
             if let Some(app_name) = mac_app_name {
@@ -527,14 +629,21 @@ fn launch_browser_fullscreen(browser_id: &str, url: &str, app_mode: bool) -> Res
                     } else {
                         cmd.args(["-new-window", target_url]);
                     }
-                } else if app_mode {
+                } else {
+                    if let Some(profile_dir) = console_browser_profile_dir(browser_id) {
+                        cmd.arg(format!("--user-data-dir={}", profile_dir.display()));
+                    }
                     cmd.args([
-                        &format!("--app={}", target_url),
+                        "--no-first-run",
+                        "--no-default-browser-check",
                         "--start-fullscreen",
                         "--new-window",
                     ]);
-                } else {
-                    cmd.args(["--start-fullscreen", "--new-window", target_url]);
+                    if app_mode {
+                        cmd.arg(format!("--app={}", target_url));
+                    } else {
+                        cmd.arg(target_url);
+                    }
                 }
                 let child = cmd
                     .spawn()
@@ -629,7 +738,6 @@ pub fn launch_windows_app(
         }
         "uri" => {
             let target = uri.ok_or("Missing URI for protocol app launch.")?;
-            // Open Steam storefront directly in console fullscreen Big Picture Mode when possible
             let effective_target = if target == "steam://" || target == "steam://open/main" {
                 "steam://open/bigpicture"
             } else {
@@ -662,7 +770,7 @@ pub fn launch_windows_app(
                             .spawn()
                             .is_ok()
                         {
-                            promote_app_fullscreen(None, None, false);
+                            promote_app_fullscreen(None, None, true);
                             return Ok(());
                         }
                     }
@@ -681,7 +789,7 @@ pub fn launch_windows_app(
             }
             let target = uri.unwrap_or("discord://-/channels/@me");
             if open_os_target(target).is_ok() {
-                promote_app_fullscreen(Some("Discord".to_string()), None, false);
+                promote_app_fullscreen(Some("Discord".to_string()), None, true);
                 return Ok(());
             }
             launch_browser_fullscreen(preferred_browser, "https://discord.com/app", true)
