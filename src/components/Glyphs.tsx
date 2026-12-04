@@ -699,8 +699,41 @@ const EMULATOR_PLATFORM_LABELS: Record<EmulatorPlatformId, string> = {
 };
 
 /**
+ * Portable/handheld systems where the console itself is the controller.
+ * pcXMB automatically loads these from /assets/consoles/<style>/ regardless of whether
+ * Emulator Icon Type is set to Controller or Console.
+ */
+export const HANDHELD_PLATFORMS: ReadonlySet<string> = new Set([
+  'gba',
+  'gb',
+  'gbc',
+  'nds',
+  'ds',
+  '3ds',
+  'psp',
+  'psvita',
+  'vita',
+  'gamegear',
+  'game-gear',
+  'lynx',
+  'ngp',
+  'wonderswan',
+  'switch-lite',
+  'steam-deck',
+  'virtual-boy',
+]);
+
+export function isHandheldPlatform(platform: string): boolean {
+  return HANDHELD_PLATFORMS.has(platform.toLowerCase());
+}
+
+const CONSOLE_FILENAME_ALIASES: Partial<Record<EmulatorPlatformId, string>> = {
+  gba: 'game-boy-advance',
+};
+
+/**
  * Iconic controller or console hardware SVG artwork for every emulated system
- * (supports solid, outline, duotone, and full-color packs + custom icon override).
+ * (supports solid, outline, duotone, and full-color packs + automatic handheld detection + custom icon override).
  */
 export function ConsolePlatformIcon({
   platform,
@@ -709,16 +742,29 @@ export function ConsolePlatformIcon({
   iconStyle = 'solid',
   iconType = 'controller',
 }: ConsolePlatformIconProps) {
-  const consoleTargetUrl =
-    !customIconUrl && iconType === 'console' ? getConsoleAssetUrl(platform, iconStyle) : null;
+  const isHandheld = isHandheldPlatform(platform);
+  const useConsoleFolder = !customIconUrl && (iconType === 'console' || isHandheld);
+
+  const consoleTargetUrl = useConsoleFolder ? getConsoleAssetUrl(platform, iconStyle) : null;
+  const aliasName = CONSOLE_FILENAME_ALIASES[platform];
+  const consoleAliasUrl =
+    useConsoleFolder && aliasName ? `/assets/consoles/${iconStyle}/${aliasName}.svg` : null;
   const consoleSolidFallbackUrl =
-    !customIconUrl && iconType === 'console' && iconStyle !== 'solid'
-      ? getConsoleAssetUrl(platform, 'solid')
+    useConsoleFolder && iconStyle !== 'solid' ? getConsoleAssetUrl(platform, 'solid') : null;
+  const consoleAliasSolidUrl =
+    useConsoleFolder && iconStyle !== 'solid' && aliasName
+      ? `/assets/consoles/solid/${aliasName}.svg`
       : null;
 
   const consoleTargetExists = useAssetExists(consoleTargetUrl);
+  const consoleAliasExists = useAssetExists(!consoleTargetExists ? consoleAliasUrl : null);
   const consoleSolidExists = useAssetExists(
-    !consoleTargetExists ? consoleSolidFallbackUrl : null
+    !consoleTargetExists && !consoleAliasExists ? consoleSolidFallbackUrl : null
+  );
+  const consoleAliasSolidExists = useAssetExists(
+    !consoleTargetExists && !consoleAliasExists && !consoleSolidExists
+      ? consoleAliasSolidUrl
+      : null
   );
 
   if (customIconUrl) {
@@ -741,11 +787,18 @@ export function ConsolePlatformIcon({
   const detail = active ? '#E2E8F0' : 'rgba(226, 232, 240, 0.65)';
 
   const renderConsoleArtwork = () => {
-    if (consoleTargetUrl && consoleTargetExists) {
+    const matchedStyledUrl =
+      consoleTargetUrl && consoleTargetExists
+        ? consoleTargetUrl
+        : consoleAliasUrl && consoleAliasExists
+          ? consoleAliasUrl
+          : null;
+
+    if (matchedStyledUrl) {
       if (iconStyle === 'full-color') {
         return (
           <img
-            src={consoleTargetUrl}
+            src={matchedStyledUrl}
             alt={EMULATOR_PLATFORM_LABELS[platform]}
             className={`h-9 w-12 object-contain transition-opacity duration-150 ${
               active ? 'opacity-100' : 'opacity-80'
@@ -761,8 +814,8 @@ export function ConsolePlatformIcon({
             active ? 'text-white' : 'text-white/75'
           }`}
           style={{
-            WebkitMaskImage: `url("${consoleTargetUrl}")`,
-            maskImage: `url("${consoleTargetUrl}")`,
+            WebkitMaskImage: `url("${matchedStyledUrl}")`,
+            maskImage: `url("${matchedStyledUrl}")`,
             WebkitMaskRepeat: 'no-repeat',
             maskRepeat: 'no-repeat',
             WebkitMaskPosition: 'center',
@@ -774,7 +827,14 @@ export function ConsolePlatformIcon({
       );
     }
 
-    if (consoleSolidFallbackUrl && consoleSolidExists) {
+    const matchedSolidUrl =
+      consoleSolidFallbackUrl && consoleSolidExists
+        ? consoleSolidFallbackUrl
+        : consoleAliasSolidUrl && consoleAliasSolidExists
+          ? consoleAliasSolidUrl
+          : null;
+
+    if (matchedSolidUrl) {
       return (
         <span
           role="img"
@@ -783,8 +843,8 @@ export function ConsolePlatformIcon({
             active ? 'text-white' : 'text-white/75'
           }`}
           style={{
-            WebkitMaskImage: `url("${consoleSolidFallbackUrl}")`,
-            maskImage: `url("${consoleSolidFallbackUrl}")`,
+            WebkitMaskImage: `url("${matchedSolidUrl}")`,
+            maskImage: `url("${matchedSolidUrl}")`,
             WebkitMaskRepeat: 'no-repeat',
             maskRepeat: 'no-repeat',
             WebkitMaskPosition: 'center',
@@ -799,7 +859,7 @@ export function ConsolePlatformIcon({
     return null;
   };
 
-  const consoleNode = iconType === 'console' ? renderConsoleArtwork() : null;
+  const consoleNode = useConsoleFolder ? renderConsoleArtwork() : null;
 
   return (
     <div
