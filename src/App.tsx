@@ -11,7 +11,6 @@ import {
   FolderArchive,
   FolderCog,
   FolderOpen,
-  Gamepad,
   Globe,
   Headphones,
   Info,
@@ -52,6 +51,7 @@ import {
 import { GameRowIcon } from './components/GameRowIcon';
 import {
   ConsolePlatformIcon,
+  ControllerAssetIcon,
   MediaServiceTile,
   XmbCategoryIcon,
 } from './components/Glyphs';
@@ -226,6 +226,15 @@ export default function App() {
       ...osDefaults,
       ...stored,
       demoMode: typeof stored.demoMode === 'boolean' ? stored.demoMode : osDefaults.demoMode,
+      controllerIconStyle:
+        stored.controllerIconStyle === 'solid' ||
+        stored.controllerIconStyle === 'outline' ||
+        stored.controllerIconStyle === 'duotone' ||
+        stored.controllerIconStyle === 'full-color'
+          ? stored.controllerIconStyle
+          : 'solid',
+      emulatorIconType:
+        stored.emulatorIconType === 'console' ? 'console' : 'controller',
       categoryOrder: normalizeCategoryOrder(stored.categoryOrder),
     };
   });
@@ -1505,6 +1514,14 @@ export default function App() {
                   category={catId}
                   active={active}
                   tint={activeTheme.iconTint}
+                  controllerIconStyle={settings.controllerIconStyle}
+                  controllerFamily={
+                    settings.glyphMode === 'xbox'
+                      ? 'xbox'
+                      : settings.glyphMode === '8bit'
+                        ? '8bit'
+                        : 'playstation'
+                  }
                 />
               </div>
             ),
@@ -1631,6 +1648,82 @@ export default function App() {
                 `Display mode: ${next ? 'Fullscreen Borderless' : 'Windowed'}`,
                 undefined,
                 'info'
+              );
+            },
+          },
+          {
+            id: 'setting-controller-icon-style',
+            title: 'Controller & Console Icon Style',
+            subtitle: 'Switch controller & emulator icon packs between Solid, Outline, Duotone, and Full Color',
+            valueLabel:
+              settings.controllerIconStyle === 'outline'
+                ? 'Outline'
+                : settings.controllerIconStyle === 'duotone'
+                  ? 'Duotone'
+                  : settings.controllerIconStyle === 'full-color'
+                    ? 'Full Color'
+                    : 'Solid',
+            icon: () => (
+              <ControllerAssetIcon
+                icon={
+                  settings.glyphMode === 'xbox'
+                    ? 'xbox-series-x'
+                    : settings.glyphMode === '8bit'
+                      ? '8bit'
+                      : 'ps5'
+                }
+                style={settings.controllerIconStyle}
+                className="h-7 w-8 text-white/95"
+              />
+            ),
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              const nextStyleMap: Record<
+                AppSettings['controllerIconStyle'],
+                AppSettings['controllerIconStyle']
+              > = {
+                solid: 'outline',
+                outline: 'duotone',
+                duotone: 'full-color',
+                'full-color': 'solid',
+              };
+              const styleLabels: Record<AppSettings['controllerIconStyle'], string> = {
+                solid: 'Solid',
+                outline: 'Outline',
+                duotone: 'Duotone',
+                'full-color': 'Full Color',
+              };
+              const next = nextStyleMap[settings.controllerIconStyle];
+              setSettings((s) => ({ ...s, controllerIconStyle: next }));
+              showToast(
+                `Icon Style: ${styleLabels[next]}`,
+                'Updated controller & emulator icons across pcXMB.'
+              );
+            },
+          },
+          {
+            id: 'setting-emulator-icon-type',
+            title: 'Emulator Icon Type',
+            subtitle: 'Choose whether retro systems in Emulators show Controller or Console hardware icons',
+            valueLabel: settings.emulatorIconType === 'console' ? 'Console' : 'Controller',
+            icon: () => (
+              <ConsolePlatformIcon
+                platform="ps2"
+                active
+                iconStyle={settings.controllerIconStyle}
+                iconType={settings.emulatorIconType}
+              />
+            ),
+            onActivate: () => {
+              xmbAudio.playConfirm();
+              const next: AppSettings['emulatorIconType'] =
+                settings.emulatorIconType === 'controller' ? 'console' : 'controller';
+              setSettings((s) => ({ ...s, emulatorIconType: next }));
+              showToast(
+                `Emulator Icons: ${next === 'console' ? 'Console Hardware' : 'Controller'}`,
+                next === 'console'
+                  ? 'Loading console icons from /assets/consoles/ (falls back to controller if missing).'
+                  : 'Showing controller icons from /assets/controllers/.'
               );
             },
           },
@@ -1840,7 +1933,19 @@ export default function App() {
             title: 'Controller Button Glyphs',
             subtitle: 'Out-of-the-box PlayStation, Xbox & 8BitDo / 8-bit auto-detection',
             valueLabel: labelMap[settings.glyphMode],
-            icon: () => <Gamepad className="h-7 w-7 text-white/90" />,
+            icon: () => (
+              <ControllerAssetIcon
+                icon={
+                  settings.glyphMode === 'xbox'
+                    ? 'xbox-series-x'
+                    : settings.glyphMode === '8bit'
+                      ? '8bit'
+                      : 'ps5'
+                }
+                style={settings.controllerIconStyle}
+                className="h-7 w-8 text-white/90"
+              />
+            ),
             onActivate: () => {
               xmbAudio.playConfirm();
               const next = nextGlyphMap[settings.glyphMode];
@@ -2368,7 +2473,19 @@ export default function App() {
             settings.glyphMode === 'auto' ? 'Auto' : settings.glyphMode
           })`,
           hasSubFolder: true,
-          icon: () => <Gamepad className="h-8 w-8 text-white/90" />,
+          icon: () => (
+            <ControllerAssetIcon
+              icon={
+                settings.glyphMode === 'xbox'
+                  ? 'xbox-series-x'
+                  : settings.glyphMode === '8bit'
+                    ? '8bit'
+                    : 'ps5'
+              }
+              style={settings.controllerIconStyle}
+              className="h-8 w-9 text-white/90"
+            />
+          ),
           onActivate: () => {
             xmbAudio.playConfirm();
             setSubFolder({ category: 'settings', id: 'controller', label: 'Controller & Input' });
@@ -2543,6 +2660,8 @@ export default function App() {
               platform={group.id}
               active={active}
               customIconUrl={customIcons[`emu-${group.id}`]}
+              iconStyle={settings.controllerIconStyle}
+              iconType={settings.emulatorIconType}
             />
           ),
           onActivate: () => {
@@ -3646,6 +3765,7 @@ export default function App() {
       <TopStatusBar
         gamepad={gamepadState}
         resolvedGlyph={resolvedGlyph}
+        controllerIconStyle={settings.controllerIconStyle}
         audioMuted={settings.audioMuted}
         connectedWifiSsid={connectedWifiSsid}
         bluetoothEnabled={settings.bluetoothEnabled}
@@ -3754,6 +3874,8 @@ export default function App() {
                         category={cat.id}
                         active={isActive}
                         tint={activeTheme.iconTint}
+                        controllerIconStyle={settings.controllerIconStyle}
+                        controllerFamily={resolvedGlyph}
                         customIconUrl={
                           activeTheme.categoryIconOverrides?.[cat.id] ||
                           customIcons[`cat-${cat.id}`]
@@ -4014,6 +4136,9 @@ export default function App() {
           platform={overlay.platform}
           category={overlay.category}
           existingCustomUrl={customIcons[overlay.targetId]}
+          controllerIconStyle={settings.controllerIconStyle}
+          emulatorIconType={settings.emulatorIconType}
+          controllerFamily={resolvedGlyph}
           theme={activeTheme}
           onSaveIcon={handleSaveCustomIcon}
           onResetIcon={handleResetCustomIcon}
@@ -4112,6 +4237,7 @@ export default function App() {
           browserOptions={browserOptions}
           currentBrowser={settings.defaultBrowser}
           currentGlyphMode={settings.glyphMode}
+          controllerIconStyle={settings.controllerIconStyle}
           currentFullscreen={settings.fullscreenBorderless}
           currentStartWithWindows={settings.startWithWindows}
           onComplete={handleCompleteSetupGuide}
@@ -4182,6 +4308,7 @@ export default function App() {
         defaultBrowser={settings.defaultBrowser}
         discordState={discordState}
         glyphFamily={resolvedGlyph}
+        controllerIconStyle={settings.controllerIconStyle}
         onClose={() => {
           xmbAudio.playCancel();
           setOverlay({ type: 'none' });

@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Gamepad2,
   Globe,
   Loader2,
   Monitor,
@@ -24,10 +23,11 @@ import {
   BrowserId,
   BrowserOption,
   ControllerGlyphMode,
+  ControllerIconStyle,
   MediaAppEntry,
   ThemeConfig,
 } from '../types/xmb';
-import { MediaServiceTile } from './Glyphs';
+import { ControllerAssetIcon, MediaServiceTile } from './Glyphs';
 
 export interface SetupGuideResult {
   defaultBrowser: BrowserId;
@@ -48,6 +48,7 @@ interface SetupGuideModalProps {
   browserOptions: BrowserOption[];
   currentBrowser: BrowserId | null;
   currentGlyphMode: ControllerGlyphMode;
+  controllerIconStyle?: ControllerIconStyle;
   currentFullscreen: boolean;
   currentStartWithWindows: boolean;
   onComplete: (result: SetupGuideResult) => void;
@@ -67,6 +68,7 @@ export function SetupGuideModal({
   browserOptions,
   currentBrowser,
   currentGlyphMode,
+  controllerIconStyle = 'solid',
   currentFullscreen,
   currentStartWithWindows,
   onComplete,
@@ -327,7 +329,17 @@ export function SetupGuideModal({
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <Gamepad2 className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
+                    <ControllerAssetIcon
+                      icon={
+                        glyphMode === 'xbox'
+                          ? 'xbox-series-x'
+                          : glyphMode === '8bit'
+                            ? '8bit'
+                            : 'ps5'
+                      }
+                      style={controllerIconStyle}
+                      className="mt-0.5 h-5 w-6 text-sky-300"
+                    />
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {getOsLabels().startOnLoginLabel}

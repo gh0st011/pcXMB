@@ -31,6 +31,8 @@ export type GamePlatform = StorefrontPlatformId | EmulatorPlatformId;
 
 export type ControllerGlyphMode = 'auto' | 'playstation' | 'xbox' | '8bit';
 export type ResolvedGlyphFamily = 'playstation' | 'xbox' | '8bit';
+export type ControllerIconStyle = 'solid' | 'outline' | 'duotone' | 'full-color';
+export type EmulatorIconType = 'controller' | 'console';
 
 export type SoundProfile = 'classic' | 'stealth' | 'crimson';
 
@@ -276,6 +278,8 @@ export interface AppSettings {
   systemVolume: number;
   bluetoothEnabled: boolean;
   glyphMode: ControllerGlyphMode;
+  controllerIconStyle: ControllerIconStyle;
+  emulatorIconType: EmulatorIconType;
   steamGridDbApiKey: string;
   customFolders: string[];
   showHiddenGames: boolean;

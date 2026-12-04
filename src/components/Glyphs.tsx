@@ -1,4 +1,190 @@
-import { EmulatorPlatformId, ResolvedGlyphFamily, XmbCategoryId } from '../types/xmb';
+import { useEffect, useState } from 'react';
+import {
+  ControllerIconStyle,
+  EmulatorIconType,
+  EmulatorPlatformId,
+  ResolvedGlyphFamily,
+  XmbCategoryId,
+} from '../types/xmb';
+
+export type ControllerAssetId =
+  | '8bit'
+  | 'atari-2600'
+  | 'atari-jaguar'
+  | 'dreamcast'
+  | 'gamecube'
+  | 'joy-con-l'
+  | 'joy-con-r'
+  | 'joy-cons'
+  | 'master-system'
+  | 'mega-drive'
+  | 'n64'
+  | 'nes'
+  | 'ps1'
+  | 'ps2'
+  | 'ps3'
+  | 'ps4'
+  | 'ps5'
+  | 'sega-saturn'
+  | 'snes'
+  | 'stadia'
+  | 'switch-pro'
+  | 'virtual-boy'
+  | 'wii-classic'
+  | 'wii-u-pro'
+  | 'wii-u'
+  | 'wii'
+  | 'xbox-360'
+  | 'xbox-controller-s'
+  | 'xbox-one'
+  | 'xbox-series-x'
+  | 'xbox';
+
+export function getControllerAssetUrl(
+  icon: ControllerAssetId,
+  style: ControllerIconStyle = 'solid'
+): string {
+  if (icon === '8bit') {
+    return '/assets/controllers/8bit.svg';
+  }
+  return `/assets/controllers/${style}/${icon}.svg`;
+}
+
+export function resolveControllerAssetFromName(
+  rawName: string,
+  fallbackFamily: ResolvedGlyphFamily = 'playstation'
+): ControllerAssetId {
+  const name = rawName.toLowerCase();
+  if (name.includes('dualsense') || name.includes('ps5')) return 'ps5';
+  if (name.includes('dualshock 4') || name.includes('ps4')) return 'ps4';
+  if (name.includes('dualshock 3') || name.includes('sixaxis') || name.includes('ps3')) return 'ps3';
+  if (name.includes('dualshock 2') || name.includes('ps2')) return 'ps2';
+  if (name.includes('ps1') || name.includes('psx')) return 'ps1';
+  if (name.includes('xbox series')) return 'xbox-series-x';
+  if (name.includes('xbox one')) return 'xbox-one';
+  if (name.includes('xbox 360') || name.includes('360')) return 'xbox-360';
+  if (name.includes('xbox') || name.includes('xinput')) return 'xbox-series-x';
+  if (name.includes('8bitdo') || name.includes('8bit') || name.includes('8-bit')) return '8bit';
+  if (name.includes('switch pro') || name.includes('pro controller')) return 'switch-pro';
+  if (name.includes('joy-con') || name.includes('joycon')) return 'joy-cons';
+  if (name.includes('gamecube')) return 'gamecube';
+  if (name.includes('n64') || name.includes('nintendo 64')) return 'n64';
+  if (name.includes('snes') || name.includes('super nintendo')) return 'snes';
+  if (name.includes('nes')) return 'nes';
+  if (name.includes('dreamcast')) return 'dreamcast';
+  if (name.includes('saturn')) return 'sega-saturn';
+  if (name.includes('genesis') || name.includes('mega drive')) return 'mega-drive';
+  if (name.includes('wii u pro')) return 'wii-u-pro';
+  if (name.includes('wii u')) return 'wii-u';
+  if (name.includes('wii classic')) return 'wii-classic';
+  if (name.includes('wii')) return 'wii';
+  if (name.includes('stadia')) return 'stadia';
+
+  if (fallbackFamily === 'xbox') return 'xbox-series-x';
+  if (fallbackFamily === '8bit') return '8bit';
+  return 'ps5';
+}
+
+export function getConsoleAssetUrl(
+  platform: EmulatorPlatformId,
+  style: ControllerIconStyle = 'solid'
+): string {
+  return `/assets/consoles/${style}/${platform}.svg`;
+}
+
+const assetProbeCache = new Map<string, boolean>();
+
+function useAssetExists(url: string | null): boolean {
+  const [exists, setExists] = useState<boolean>(() => {
+    if (!url) return false;
+    return assetProbeCache.get(url) ?? false;
+  });
+
+  useEffect(() => {
+    if (!url) {
+      setExists(false);
+      return;
+    }
+    const cached = assetProbeCache.get(url);
+    if (cached !== undefined) {
+      setExists(cached);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      assetProbeCache.set(url, true);
+      if (!cancelled) setExists(true);
+    };
+    img.onerror = () => {
+      assetProbeCache.set(url, false);
+      if (!cancelled) setExists(false);
+    };
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  return exists;
+}
+
+interface ControllerAssetIconProps {
+  icon: ControllerAssetId;
+  style?: ControllerIconStyle;
+  tint?: string;
+  className?: string;
+  ariaLabel?: string;
+}
+
+/**
+ * Renders any controller SVG from /public/assets/controllers/ (solid, outline, duotone, full-color, or centralized 8bit.svg).
+ * Monochrome styles use CSS alpha masking so theme tints, Tailwind text colors, and duotone 50% layers render crisply;
+ * full-color renders the original artwork directly and gracefully falls back to solid if a full-color file is not yet uploaded.
+ */
+export function ControllerAssetIcon({
+  icon,
+  style = 'solid',
+  tint,
+  className = 'h-7 w-7',
+  ariaLabel,
+}: ControllerAssetIconProps) {
+  const isFullColor = style === 'full-color' && icon !== '8bit';
+  const primaryUrl = getControllerAssetUrl(icon, style);
+  const fullColorReady = useAssetExists(isFullColor ? primaryUrl : null);
+
+  if (isFullColor && fullColorReady) {
+    return (
+      <img
+        src={primaryUrl}
+        alt={ariaLabel ?? ''}
+        aria-hidden={ariaLabel ? undefined : true}
+        className={`inline-block shrink-0 object-contain ${className}`}
+      />
+    );
+  }
+
+  const maskUrl = isFullColor ? getControllerAssetUrl(icon, 'solid') : primaryUrl;
+  return (
+    <span
+      role={ariaLabel ? 'img' : undefined}
+      aria-label={ariaLabel}
+      aria-hidden={ariaLabel ? undefined : true}
+      className={`inline-block shrink-0 ${tint ? '' : 'bg-current'} ${className}`}
+      style={{
+        backgroundColor: tint,
+        WebkitMaskImage: `url("${maskUrl}")`,
+        maskImage: `url("${maskUrl}")`,
+        WebkitMaskRepeat: 'no-repeat',
+        maskRepeat: 'no-repeat',
+        WebkitMaskPosition: 'center',
+        maskPosition: 'center',
+        WebkitMaskSize: 'contain',
+        maskSize: 'contain',
+      }}
+    />
+  );
+}
 
 interface ButtonGlyphProps {
   button: 'confirm' | 'back' | 'options' | 'alt' | 'guide';
@@ -183,6 +369,8 @@ interface XmbCategoryIconProps {
   active: boolean;
   tint?: string;
   customIconUrl?: string;
+  controllerIconStyle?: ControllerIconStyle;
+  controllerFamily?: ResolvedGlyphFamily;
 }
 
 /** Authentic PlayStation 3 XMB monochrome translucent category iconography (with Theme Pack icon override support) */
@@ -191,6 +379,8 @@ export function XmbCategoryIcon({
   active,
   tint = '#FFFFFF',
   customIconUrl,
+  controllerIconStyle = 'solid',
+  controllerFamily = 'playstation',
 }: XmbCategoryIconProps) {
   if (customIconUrl) {
     return (
@@ -244,29 +434,28 @@ export function XmbCategoryIcon({
         </svg>
       );
 
-    case 'library':
+    case 'library': {
+      const libraryIcon: ControllerAssetId =
+        controllerFamily === 'xbox'
+          ? 'xbox-series-x'
+          : controllerFamily === '8bit'
+            ? '8bit'
+            : 'ps5';
       return (
-        <svg viewBox="0 0 48 48" className="h-11 w-11" fill="none" aria-hidden="true">
-          <path
-            d="M14.5 16H33.5C37.6421 16 40.9 19.35 41.3 23.45L42.1 31.3C42.36 33.85 40.35 36 37.8 36C36.05 36 34.48 34.96 33.8 33.35L32.1 29.4H15.9L14.2 33.35C13.52 34.96 11.95 36 10.2 36C7.65 36 5.64 33.85 5.9 31.3L6.7 23.45C7.1 19.35 10.3579 16 14.5 16Z"
-            stroke={tint}
-            strokeOpacity={strokeOpacity}
-            strokeWidth="2.2"
-            strokeLinejoin="round"
+        <div
+          className={`flex h-11 w-11 items-center justify-center transition-opacity ${
+            active ? 'opacity-95' : 'opacity-70'
+          }`}
+        >
+          <ControllerAssetIcon
+            icon={libraryIcon}
+            style={controllerIconStyle}
+            tint={tint}
+            className="h-9 w-10"
           />
-          <path
-            d="M15 20.5V26.5M12 23.5H18"
-            stroke={tint}
-            strokeOpacity={strokeOpacity}
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          <circle cx="31.5" cy="21.5" r="1.5" fill={tint} fillOpacity={strokeOpacity} />
-          <circle cx="35" cy="24.5" r="1.5" fill={tint} fillOpacity={strokeOpacity} />
-          <circle cx="28" cy="24.5" r="1.5" fill={tint} fillOpacity={strokeOpacity} />
-          <circle cx="31.5" cy="27.2" r="1.5" fill={tint} fillOpacity={strokeOpacity} />
-        </svg>
+        </div>
       );
+    }
 
     case 'favorites':
       return (
@@ -488,16 +677,50 @@ interface ConsolePlatformIconProps {
   platform: EmulatorPlatformId;
   active: boolean;
   customIconUrl?: string;
+  iconStyle?: ControllerIconStyle;
+  iconType?: EmulatorIconType;
 }
 
+const EMULATOR_PLATFORM_ASSET_MAP: Partial<Record<EmulatorPlatformId, ControllerAssetId>> = {
+  ps2: 'ps2',
+  ps1: 'ps1',
+  gamecube: 'gamecube',
+  n64: 'n64',
+  snes: 'snes',
+};
+
+const EMULATOR_PLATFORM_LABELS: Record<EmulatorPlatformId, string> = {
+  ps2: 'PlayStation 2',
+  ps1: 'PlayStation 1',
+  gamecube: 'Nintendo GameCube',
+  n64: 'Nintendo 64',
+  snes: 'Super Nintendo (SNES)',
+  gba: 'Game Boy Advance',
+};
+
 /**
- * Iconic controller SVG artwork for every emulated system (with custom icon override support).
+ * Iconic controller or console hardware SVG artwork for every emulated system
+ * (supports solid, outline, duotone, and full-color packs + custom icon override).
  */
 export function ConsolePlatformIcon({
   platform,
   active,
   customIconUrl,
+  iconStyle = 'solid',
+  iconType = 'controller',
 }: ConsolePlatformIconProps) {
+  const consoleTargetUrl =
+    !customIconUrl && iconType === 'console' ? getConsoleAssetUrl(platform, iconStyle) : null;
+  const consoleSolidFallbackUrl =
+    !customIconUrl && iconType === 'console' && iconStyle !== 'solid'
+      ? getConsoleAssetUrl(platform, 'solid')
+      : null;
+
+  const consoleTargetExists = useAssetExists(consoleTargetUrl);
+  const consoleSolidExists = useAssetExists(
+    !consoleTargetExists ? consoleSolidFallbackUrl : null
+  );
+
   if (customIconUrl) {
     return (
       <div
@@ -512,9 +735,71 @@ export function ConsolePlatformIcon({
     );
   }
 
+  const assetId = EMULATOR_PLATFORM_ASSET_MAP[platform];
   const stroke = active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.72)';
   const fill = active ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.05)';
   const detail = active ? '#E2E8F0' : 'rgba(226, 232, 240, 0.65)';
+
+  const renderConsoleArtwork = () => {
+    if (consoleTargetUrl && consoleTargetExists) {
+      if (iconStyle === 'full-color') {
+        return (
+          <img
+            src={consoleTargetUrl}
+            alt={EMULATOR_PLATFORM_LABELS[platform]}
+            className={`h-9 w-12 object-contain transition-opacity duration-150 ${
+              active ? 'opacity-100' : 'opacity-80'
+            }`}
+          />
+        );
+      }
+      return (
+        <span
+          role="img"
+          aria-label={EMULATOR_PLATFORM_LABELS[platform]}
+          className={`inline-block h-9 w-12 shrink-0 bg-current transition-opacity duration-150 ${
+            active ? 'text-white' : 'text-white/75'
+          }`}
+          style={{
+            WebkitMaskImage: `url("${consoleTargetUrl}")`,
+            maskImage: `url("${consoleTargetUrl}")`,
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            WebkitMaskPosition: 'center',
+            maskPosition: 'center',
+            WebkitMaskSize: 'contain',
+            maskSize: 'contain',
+          }}
+        />
+      );
+    }
+
+    if (consoleSolidFallbackUrl && consoleSolidExists) {
+      return (
+        <span
+          role="img"
+          aria-label={EMULATOR_PLATFORM_LABELS[platform]}
+          className={`inline-block h-9 w-12 shrink-0 bg-current transition-opacity duration-150 ${
+            active ? 'text-white' : 'text-white/75'
+          }`}
+          style={{
+            WebkitMaskImage: `url("${consoleSolidFallbackUrl}")`,
+            maskImage: `url("${consoleSolidFallbackUrl}")`,
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            WebkitMaskPosition: 'center',
+            maskPosition: 'center',
+            WebkitMaskSize: 'contain',
+            maskSize: 'contain',
+          }}
+        />
+      );
+    }
+
+    return null;
+  };
+
+  const consoleNode = iconType === 'console' ? renderConsoleArtwork() : null;
 
   return (
     <div
@@ -524,112 +809,19 @@ export function ConsolePlatformIcon({
           : 'border-white/15 bg-white/[0.03]'
       }`}
     >
-      {/* PlayStation 2 — DualShock 2 Controller */}
-      {platform === 'ps2' && (
-        <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="PS2 DualShock 2 Controller">
-          <path
-            d="M18 11H46C51.5 11 55.2 14.6 56.4 20.4L58.5 31.2C59.3 35.2 56.2 38.5 52.4 38.5C49.6 38.5 47.4 36.8 46.1 34.2L43 28H21L17.9 34.2C16.6 36.8 14.4 38.5 11.6 38.5C7.8 38.5 4.7 35.2 5.5 31.2L7.6 20.4C8.8 14.6 12.5 11 18 11Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <path d="M16.5 16.5V22.5M13.5 19.5H19.5" stroke={detail} strokeWidth="2" strokeLinecap="round" />
-          <circle cx="24.5" cy="25.8" r="3.4" stroke={stroke} strokeWidth="1.7" fill="rgba(0,0,0,0.35)" />
-          <circle cx="39.5" cy="25.8" r="3.4" stroke={stroke} strokeWidth="1.7" fill="rgba(0,0,0,0.35)" />
-          <rect x="28.2" y="18.2" width="2.8" height="1.4" rx="0.6" fill={detail} />
-          <path d="M33.2 18L36 18.9L33.2 19.8V18Z" fill={detail} />
-          <circle cx="47.5" cy="16.4" r="1.45" fill="#7EE2B8" />
-          <circle cx="50.8" cy="19.5" r="1.45" fill="#FF8A8A" />
-          <circle cx="47.5" cy="22.6" r="1.45" fill="#88B8FF" />
-          <circle cx="44.2" cy="19.5" r="1.45" fill="#F4A6D7" />
-        </svg>
-      )}
-
-      {/* PlayStation 1 — Original Digital Pad */}
-      {platform === 'ps1' && (
-        <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="PlayStation 1 Controller">
-          <path
-            d="M21 14H43L48 11.5C53.2 11.5 57.5 15.8 57.5 21C57.5 23.6 56.5 26 54.8 27.7L51.8 36.2C50.9 38.4 48.2 39 46.2 37.8L41.5 29H22.5L17.8 37.8C15.8 39 13.1 38.4 12.2 36.2L9.2 27.7C7.5 26 6.5 23.6 6.5 21C6.5 15.8 10.8 11.5 16 11.5L21 14Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <path d="M16 17.2V24.2M12.5 20.7H19.5" stroke={detail} strokeWidth="2.1" strokeLinecap="round" />
-          <rect x="27.2" y="21" width="3.5" height="1.8" rx="0.6" fill={detail} />
-          <path d="M33.2 20.6L36.8 21.9L33.2 23.2V20.6Z" fill={detail} />
-          <circle cx="48" cy="17.2" r="1.5" fill={detail} />
-          <circle cx="51.5" cy="20.7" r="1.5" fill={detail} />
-          <circle cx="48" cy="24.2" r="1.5" fill={detail} />
-          <circle cx="44.5" cy="20.7" r="1.5" fill={detail} />
-        </svg>
-      )}
-
-      {/* GameCube — Horned Shell + A Button & C-Stick */}
-      {platform === 'gamecube' && (
-        <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="GameCube Controller">
-          <path
-            d="M17 10.5C21.5 10.5 24 12.5 26.5 12.5H37.5C40 12.5 42.5 10.5 47 10.5C53 10.5 57.5 15 57.5 21C57.5 25 55.4 28.4 53.5 32.8C52 36.5 49.5 39 46.8 38.5C44.5 38 43.2 35.2 42.2 31.2C41.4 28.8 39 27.5 36.5 27.5H27.5C25 27.5 22.6 28.8 21.8 31.2C20.8 35.2 19.5 38 17.2 38.5C14.5 39 12 36.5 10.5 32.8C8.6 28.4 6.5 25 6.5 21C6.5 15 11 10.5 17 10.5Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="16.5" cy="18.5" r="3.4" stroke={stroke} strokeWidth="1.7" />
-          <path d="M23.5 23.8V28.2M21.3 26H25.7" stroke={detail} strokeWidth="1.7" strokeLinecap="round" />
-          <circle cx="32" cy="19.5" r="1.5" fill={detail} />
-          <circle cx="46.5" cy="19" r="3.2" fill="#34D399" fillOpacity="0.85" />
-          <circle cx="41.4" cy="22.4" r="1.7" fill="#FB7185" />
-          <path d="M44.5 13.6C46.2 12.9 48.2 13.1 49.6 14.1" stroke={detail} strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M51.8 16.8C52.4 18.4 52.2 20.3 51.3 21.7" stroke={detail} strokeWidth="1.9" strokeLinecap="round" />
-          <circle cx="40.5" cy="26.8" r="2.2" fill="#FACC15" />
-        </svg>
-      )}
-
-      {/* Nintendo 64 — Three-Prong Trident */}
-      {platform === 'n64' && (
-        <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="Nintendo 64 Controller">
-          <path
-            d="M15 9.5H49C54 9.5 57.5 13.5 57.5 18.5L55 33.5C54.5 36.2 52 38 49.5 37.5C47.2 37 46 34.8 45.2 31.8L43.5 25.5H38.5L36.5 36C36 38.6 34 40 32 40C30 40 28 38.6 27.5 36L25.5 25.5H20.5L18.8 31.8C18 34.8 16.8 37 14.5 37.5C12 38 9.5 36.2 9 33.5L6.5 18.5C6.5 13.5 10 9.5 15 9.5Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <path d="M16 15.5V21.5M13 18.5H19" stroke={detail} strokeWidth="2" strokeLinecap="round" />
-          <circle cx="32" cy="15.2" r="1.8" fill="#EF4444" />
-          <circle cx="32" cy="24.2" r="3.4" stroke={stroke} strokeWidth="1.7" fill="rgba(0,0,0,0.35)" />
-          <circle cx="45.2" cy="22" r="1.8" fill="#38BDF8" />
-          <circle cx="42" cy="19.6" r="1.6" fill="#4ADE80" />
-          <circle cx="49.5" cy="14" r="1.2" fill="#FACC15" />
-          <circle cx="52.2" cy="16.4" r="1.2" fill="#FACC15" />
-          <circle cx="49.5" cy="18.8" r="1.2" fill="#FACC15" />
-          <circle cx="46.8" cy="16.4" r="1.2" fill="#FACC15" />
-        </svg>
-      )}
-
-      {/* Super Nintendo (SNES) — Twin-Circle Dogbone Pad */}
-      {platform === 'snes' && (
-        <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="SNES Controller">
-          <path
-            d="M18 11H46C52.6 11 58 16.4 58 23C58 29.6 52.6 35 46 35C41.8 35 38.4 33 36.2 31H27.8C25.6 33 22.2 35 18 35C11.4 35 6 29.6 6 23C6 16.4 11.4 11 18 11Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <path d="M17.5 18.5V27.5M13 23H22" stroke={detail} strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M27.2 25.5L30.4 22.5M33.2 25.5L36.4 22.5" stroke={detail} strokeWidth="2" strokeLinecap="round" />
-          <circle cx="46.5" cy="18.2" r="2.1" fill="#A78BFA" />
-          <circle cx="51.2" cy="22.8" r="2.1" fill="#F472B6" />
-          <circle cx="46.5" cy="27.4" r="2.1" fill="#818CF8" />
-          <circle cx="41.8" cy="22.8" r="2.1" fill="#C4B5FD" />
-        </svg>
-      )}
-
-      {/* Game Boy Advance — Wide Horizontal Handheld */}
-      {platform === 'gba' && (
+      {consoleNode ? (
+        consoleNode
+      ) : assetId ? (
+        <ControllerAssetIcon
+          icon={assetId}
+          style={iconStyle}
+          className={`h-9 w-12 transition-opacity duration-150 ${
+            active ? 'text-white' : 'text-white/75'
+          }`}
+          ariaLabel={EMULATOR_PLATFORM_LABELS[platform]}
+        />
+      ) : (
+        /* Game Boy Advance — Wide Horizontal Handheld */
         <svg viewBox="0 0 64 44" className="h-9 w-14" fill="none" aria-label="Game Boy Advance">
           <path
             d="M14 11H50C54.8 11 58 14.5 58 20V25C58 30.8 54.2 34.5 48.5 34.5H15.5C9.8 34.5 6 30.8 6 25V20C6 14.5 9.2 11 14 11Z"

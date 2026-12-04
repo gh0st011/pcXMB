@@ -31,6 +31,8 @@ export function getDefaultSettingsForOs(
     systemVolume: 75,
     bluetoothEnabled: true,
     glyphMode: 'auto',
+    controllerIconStyle: 'solid',
+    emulatorIconType: 'controller',
     steamGridDbApiKey: '',
     customFolders: isNativeDesktop ? [] : isMac ? ['~/Games', '~/ROMs'] : ['D:\\Games\\Standalone', 'E:\\ROMs'],
     showHiddenGames: false,

@@ -9,7 +9,14 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { EmulatorPlatformId, ThemeConfig, XmbCategoryId } from '../types/xmb';
+import {
+  ControllerIconStyle,
+  EmulatorIconType,
+  EmulatorPlatformId,
+  ResolvedGlyphFamily,
+  ThemeConfig,
+  XmbCategoryId,
+} from '../types/xmb';
 import { ConsolePlatformIcon, MediaServiceTile, XmbCategoryIcon } from './Glyphs';
 
 type CropShape = 'rounded' | 'circle' | 'square';
@@ -23,6 +30,9 @@ interface IconEditorModalProps {
   platform?: EmulatorPlatformId;
   category?: XmbCategoryId;
   existingCustomUrl?: string;
+  controllerIconStyle?: ControllerIconStyle;
+  emulatorIconType?: EmulatorIconType;
+  controllerFamily?: ResolvedGlyphFamily;
   theme: ThemeConfig;
   onSaveIcon: (targetId: string, dataUrl: string) => void;
   onResetIcon: (targetId: string) => void;
@@ -46,6 +56,9 @@ export function IconEditorModal({
   platform,
   category,
   existingCustomUrl,
+  controllerIconStyle = 'solid',
+  emulatorIconType = 'controller',
+  controllerFamily = 'playstation',
   theme,
   onSaveIcon,
   onResetIcon,
@@ -283,9 +296,19 @@ export function IconEditorModal({
                   className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-white/50"
                 />
               ) : defaultPreviewType === 'emulator' && platform ? (
-                <ConsolePlatformIcon platform={platform} active />
+                <ConsolePlatformIcon
+                  platform={platform}
+                  active
+                  iconStyle={controllerIconStyle}
+                  iconType={emulatorIconType}
+                />
               ) : defaultPreviewType === 'category' && category ? (
-                <XmbCategoryIcon category={category} active />
+                <XmbCategoryIcon
+                  category={category}
+                  active
+                  controllerIconStyle={controllerIconStyle}
+                  controllerFamily={controllerFamily}
+                />
               ) : (
                 <MediaServiceTile
                   iconKey={iconKey || 'default'}

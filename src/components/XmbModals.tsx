@@ -5,7 +5,6 @@ import {
   Copy,
   ExternalLink,
   FolderPlus,
-  Gamepad2,
   Globe,
   HeadphoneOff,
   Headphones,
@@ -33,6 +32,7 @@ import {
   BluetoothDevice,
   BrowserId,
   BrowserOption,
+  ControllerIconStyle,
   DiscordState,
   GameEntry,
   PowerActionType,
@@ -42,7 +42,11 @@ import {
   WifiNetwork,
 } from '../types/xmb';
 import { getOsLabels } from '../lib/platform';
-import { ControllerButtonGlyph } from './Glyphs';
+import {
+  ControllerAssetIcon,
+  ControllerButtonGlyph,
+  resolveControllerAssetFromName,
+} from './Glyphs';
 
 interface XmbModalsProps {
   overlay: ActiveOverlay;
@@ -59,6 +63,7 @@ interface XmbModalsProps {
   defaultBrowser: BrowserId | null;
   discordState: DiscordState;
   glyphFamily: ResolvedGlyphFamily;
+  controllerIconStyle: ControllerIconStyle;
   onClose: () => void;
   onOpenQuickMenu: () => void;
   onConfirmPower: (action: PowerActionType) => void;
@@ -135,6 +140,7 @@ export function XmbModals({
   defaultBrowser,
   discordState,
   glyphFamily,
+  controllerIconStyle,
   onClose,
   onOpenQuickMenu,
   onConfirmPower,
@@ -828,7 +834,11 @@ export function XmbModals({
                       {dev.kind === 'audio' ? (
                         <Headphones className="h-4 w-4 shrink-0 text-slate-300" />
                       ) : (
-                        <Gamepad2 className="h-4 w-4 shrink-0 text-slate-300" />
+                        <ControllerAssetIcon
+                          icon={resolveControllerAssetFromName(dev.name, glyphFamily)}
+                          style={controllerIconStyle}
+                          className="h-5 w-6 text-slate-200"
+                        />
                       )}
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium text-white">{dev.name}</div>

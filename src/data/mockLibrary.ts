@@ -96,6 +96,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   systemVolume: 75,
   bluetoothEnabled: true,
   glyphMode: 'auto',
+  controllerIconStyle: 'solid',
+  emulatorIconType: 'controller',
   steamGridDbApiKey: '',
   customFolders: ['D:\\Games\\Standalone', 'E:\\ROMs'],
   showHiddenGames: false,
